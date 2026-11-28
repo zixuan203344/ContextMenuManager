@@ -1,8 +1,12 @@
 using ContextMenuManager.Controls.Interfaces;
 using ContextMenuManager.Methods;
 using iNKORE.UI.WPF.Modern.Controls;
+using Microsoft.Win32.SafeHandles;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -186,24 +190,36 @@ namespace ContextMenuManager.Controls
 
             private void MoveItem(MyListItem item, bool isUp)
             {
-                var index = GetItemIndex(item);
-                if (isUp)
+                var index = GetItemIndex(item) + (isUp ? -1 : 1);
+                if (index > 0 && index < Controls.Count) MoveItem(item, index);
+            }
+
+            private void AddSortingHandle(MyListItem item)
+            {
+                item.AddReorderHandle(source => GetItemIndex(source) > 0 && GetItemIndex(item) > 0,
+                    source => MoveItem(source, GetItemIndex(item)));
+            }
+
+            private void MoveItem(MyListItem item, int target)
+            {
+                var source = GetItemIndex(item);
+                if (source <= 0 || source == target || target <= 0 || target >= Controls.Count) return;
+                var ordered = new List<string>(SubKeyNames);
+                var command = ordered[source - 1];
+                ordered.RemoveAt(source - 1);
+                ordered.Insert(target - 1, command);
+                try
                 {
-                    if (index > 1)
-                    {
-                        SetItemIndex(item, index - 1);
-                        SubKeyNames.Reverse(index - 2, 2);
-                    }
+                    Microsoft.Win32.Registry.SetValue(ParentPath, "SubCommands", string.Join(";", ordered));
+                    SubKeyNames.Clear();
+                    SubKeyNames.AddRange(ordered);
+                    SetItemIndex(item, target);
+                    ShellVerbOrder.NotifyExplorer();
                 }
-                else
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
                 {
-                    if (index < Controls.Count - 1)
-                    {
-                        SetItemIndex(item, index + 1);
-                        SubKeyNames.Reverse(index - 1, 2);
-                    }
+                    AppMessageBox.Show(ex.Message, icon: MessageBoxImage.Error);
                 }
-                SaveSorting();
             }
 
             private void DeleteItem(MyListItem item)
@@ -228,6 +244,7 @@ namespace ContextMenuManager.Controls
                         TsiDeleteRef = new(AppString.Menu.DeleteReference);
                         BtnMoveUp.Click += (sender, e) => List.MoveItem(this, true);
                         BtnMoveDown.Click += (sender, e) => List.MoveItem(this, false);
+                        list.AddSortingHandle(this);
                         ContextMenu.Items.Remove(TsiDeleteMe);
                         ContextMenu.Items.Add(TsiDeleteRef);
                         TsiDeleteRef.Click += (sender, e) => DeleteReference();
@@ -256,6 +273,7 @@ namespace ContextMenuManager.Controls
                     {
                         BtnMoveUp.Click += (sender, e) => List.MoveItem(this, true);
                         BtnMoveDown.Click += (sender, e) => List.MoveItem(this, false);
+                        list.AddSortingHandle(this);
                     }
                 }
 
@@ -361,7 +379,7 @@ namespace ContextMenuManager.Controls
                     ShellPath = ShellPath
                 };
                 if (!dlg.ShowDialog()) return;
-                AddItem(new SubShellItem(this, dlg.NewItemRegPath, false));
+                InsertInRegistryOrder(new SubShellItem(this, dlg.NewItemRegPath, false), dlg.NewItemRegPath);
             }
 
             private void AddSeparator()
@@ -378,7 +396,7 @@ namespace ContextMenuManager.Controls
                 }
                 regPath = ObjectPath.GetNewPathWithIndex(regPath, ObjectPath.PathType.Registry);
                 Microsoft.Win32.Registry.SetValue(regPath, "CommandFlags", 0x8);
-                AddItem(new SeparatorItem(this, regPath));
+                InsertInRegistryOrder(new SeparatorItem(this, regPath), regPath);
             }
 
             private void AddFromParentMenu()
@@ -393,47 +411,99 @@ namespace ContextMenuManager.Controls
                 if (dlg.ShowDialog() != true) return;
                 foreach (var keyName in dlg.SelectedKeyNames)
                 {
-                    if (!SubShellTypeItem.CanAddMore(this)) return;
+                    if (!SubShellTypeItem.CanAddMore(this)) break;
                     var srcPath = $@"{dlg.ShellPath}\{keyName}";
                     var dstPath = ObjectPath.GetNewPathWithIndex($@"{ShellPath}\{keyName}", ObjectPath.PathType.Registry);
 
                     RegistryEx.CopyTo(srcPath, dstPath);
-                    AddItem(new SubShellItem(this, dstPath, false));
+                    InsertInRegistryOrder(new SubShellItem(this, dstPath, false), dstPath);
                 }
+            }
+
+            private void InsertInRegistryOrder(MyListItem item, string path)
+            {
+                using var shell = RegistryEx.GetRegistryKeyWithoutTakingOwnership(ShellPath);
+                var name = RegistryEx.GetKeyName(path);
+                var index = Array.FindIndex(shell?.GetSubKeyNames() ?? [],
+                    key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
+                if (index < 0 || index >= Controls.Count) AddItem(item);
+                else InsertItem(item, index + 1);
             }
 
             public void MoveItem(MyListItem item, bool isUp)
             {
-                var index = GetItemIndex(item);
-                MyListItem otherItem = null;
-                if (isUp)
+                MoveItem(item, GetItemIndex(item) + (isUp ? -1 : 1));
+            }
+
+            private void AddSortingHandle(MyListItem item)
+            {
+                item.AddReorderHandle(source => GetItemIndex(source) > 0 && GetItemIndex(item) > 0,
+                    source => MoveItem(source, GetItemIndex(item)));
+            }
+
+            private void MoveItem(MyListItem item, int target)
+            {
+                var source = GetItemIndex(item);
+                var rows = Controls;
+                if (source <= 0 || target <= 0 || target >= rows.Count || source == target) return;
+                var start = Math.Min(source, target);
+                var end = Math.Max(source, target);
+                var paths = rows.Skip(start).Take(end - start + 1).Select(row => GetItemRegPath(row.Item)).ToArray();
+                var keys = paths.Select(RegistryEx.GetKeyName).ToArray();
+                var renamed = new Stack<(string From, string To)>();
+                try
                 {
-                    if (index > 1)
+                    using var shell = RegistryEx.GetRegistryKeyWithoutTakingOwnership(ShellPath, writable: true);
+                    if (shell == null) return;
+                    var displayed = rows.Skip(1).Select(row => RegistryEx.GetKeyName(GetItemRegPath(row.Item)));
+                    if (!displayed.SequenceEqual(shell.GetSubKeyNames(), StringComparer.OrdinalIgnoreCase))
                     {
-                        otherItem = Controls[index - 1].Item;
-                        SetItemIndex(item, index - 1);
+                        var chinese = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+                        var message = chinese ? "注册表中的子菜单已更改，请重新打开子菜单。" :
+                            "The submenu changed in the registry. Reopen it before reordering.";
+                        AppMessageBox.Show(message, icon: MessageBoxImage.Error);
+                        return;
                     }
-                }
-                else
-                {
-                    if (index < Controls.Count - 1)
+                    void Rename(string from, string to)
                     {
-                        otherItem = Controls[index + 1].Item;
-                        SetItemIndex(item, index + 1);
+                        var error = RegRenameKey(shell.Handle, from, to);
+                        if (error != 0) throw new Win32Exception(error);
+                        renamed.Push((from, to));
                     }
+
+                    var step = Math.Sign(target - source);
+                    var temporary = "ContextMenuManager." + System.Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        Rename(keys[source - start], temporary);
+                        for (var index = source; index != target; index += step)
+                            Rename(keys[index + step - start], keys[index - start]);
+                        Rename(temporary, keys[target - start]);
+                    }
+                    catch (Win32Exception)
+                    {
+                        while (renamed.TryPop(out var change))
+                        {
+                            var error = RegRenameKey(shell.Handle, change.To, change.From);
+                            if (error != 0) throw new Win32Exception(error);
+                        }
+                        throw;
+                    }
+
+                    SetItemIndex(item, target);
+                    var reordered = Controls;
+                    for (var index = start; index <= end; index++)
+                        SetItemRegPath(reordered[index].Item, paths[index - start]);
+                    ShellVerbOrder.NotifyExplorer();
                 }
-                if (otherItem != null)
+                catch (Exception ex) when (ex is Win32Exception or System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
                 {
-                    var path1 = GetItemRegPath(item);
-                    var path2 = GetItemRegPath(otherItem);
-                    var tempPath = ObjectPath.GetNewPathWithIndex(path1, ObjectPath.PathType.Registry);
-                    RegistryEx.MoveTo(path1, tempPath);
-                    RegistryEx.MoveTo(path2, path1);
-                    RegistryEx.MoveTo(tempPath, path2);
-                    SetItemRegPath(item, path2);
-                    SetItemRegPath(otherItem, path1);
+                    AppMessageBox.Show(ex.Message, icon: MessageBoxImage.Error);
                 }
             }
+
+            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+            private static extern int RegRenameKey(SafeRegistryHandle key, string subKeyName, string newKeyName);
 
             private static string GetItemRegPath(MyListItem item)
             {
@@ -456,6 +526,7 @@ namespace ContextMenuManager.Controls
                     {
                         BtnMoveUp.Click += (sender, e) => List.MoveItem(this, true);
                         BtnMoveDown.Click += (sender, e) => List.MoveItem(this, false);
+                        List.AddSortingHandle(this);
                     }
                     SetItemTextValue();
                 }
@@ -487,6 +558,7 @@ namespace ContextMenuManager.Controls
                     {
                         BtnMoveUp.Click += (sender, e) => List.MoveItem(this, true);
                         BtnMoveDown.Click += (sender, e) => List.MoveItem(this, false);
+                        List.AddSortingHandle(this);
                     }
                 }
 

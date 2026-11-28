@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - '*'
+      - '[0-9]+.[0-9]+.[0-9]+.[0-9]+'
+
+concurrency:
+  group: context-menu-manager-publish
+  cancel-in-progress: false
 
 jobs:
 
@@ -15,14 +19,13 @@ jobs:
     
     runs-on: windows-latest
 
-    env:
-      Project_Path: ContextMenuManager/ContextMenuManager.csproj
-
     steps:
 
       # Checkout codes
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # Install the .NET Core workload
       - name: Setup .NET
@@ -31,29 +34,40 @@ jobs:
           dotnet-version: |
             10.0.x
 
-      # Restore dependencies
-      - name: Restore dependencies
-        run: dotnet restore ${{ env.Project_Path }}
-
-      # Build the project
-      - name: Build
-        run: dotnet build ${{ env.Project_Path }} --configuration Release --no-restore
-
-      # Get package version
-      - name: Get Package Version
+      - name: Build versioned package
+        id: package
+        shell: pwsh
         run: |
-         $version = [system.diagnostics.fileversioninfo]::getversioninfo("ContextMenuManager\bin\Release\ContextMenuManager.dll").fileversion
-         echo "release_version=$version" | out-file -filepath $env:github_env -encoding utf-8 -append
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              ./build-versioned.ps1 -Publish -ReleaseVersion $env:GITHUB_REF_NAME
+          } else {
+              ./build-versioned.ps1 -Publish -UseReleaseTags
+          }
 
-      # Publish the project
-      - name: Publish
-        run: dotnet publish ${{ env.Project_Path }} -p:PublishProfile=Net10.0-Win64.pubxml
+      - name: Prepare release notes
+        id: notes
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          $version = [regex]::Escape($env:RELEASE_VERSION)
+          $changeLog = Get-Content CHANGELOG.md -Raw -Encoding utf8
+          $entry = [regex]::Match($changeLog, "(?ms)^## $version[ \t]*\r?\n(?<notes>.*?)(?=^## |\z)")
+          if ($entry.Success) {
+              $entry.Groups['notes'].Value.Trim() | Set-Content release-notes.md -Encoding utf8
+              'path=release-notes.md' >> $env:GITHUB_OUTPUT
+              'generate=false' >> $env:GITHUB_OUTPUT
+          } else {
+              'generate=true' >> $env:GITHUB_OUTPUT
+          }
 
       # Publish to GitHub releases
       - name: Publish
         uses: softprops/action-gh-release@v3
         with:
-          files: |
-            ContextMenuManager/bin/Publish/ContextMenuManager*
-          tag_name: "${{ env.release_version }}"
-          generate_release_notes: true
+          files: ContextMenuManager/bin/Publish/ContextMenuManager.exe
+          fail_on_unmatched_files: true
+          tag_name: "${{ steps.package.outputs.version }}"
+          target_commitish: ${{ github.sha }}
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.generate }}

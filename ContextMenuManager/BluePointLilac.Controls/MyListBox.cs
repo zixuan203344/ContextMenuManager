@@ -7,6 +7,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using WpfImage = System.Windows.Controls.Image;
 
@@ -19,10 +20,24 @@ namespace ContextMenuManager.Controls
 
         public MyList()
         {
+            Resources["MenuRowHeight"] = 50d;
             scrollViewer.Content = stackPanel;
             scrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             Content = scrollViewer;
+        }
+
+        internal bool IsOrderFiltered { get; set; }
+        internal bool IsSearchResults { get; private set; }
+
+        internal void UseCompactRows(bool compact) => Resources["MenuRowHeight"] = compact ? 40d : 50d;
+
+        internal void PrepareSearchResults()
+        {
+            IsSearchResults = true;
+            IsOrderFiltered = true;
+            scrollViewer.Content = null;
+            Content = stackPanel;
         }
 
         public List<MyUserControl> Controls
@@ -139,6 +154,122 @@ namespace ContextMenuManager.Controls
 
         public MyList List { get; protected set; }
 
+        internal Action SearchNavigation { get; private set; }
+        private FrameworkElement reorderHandle;
+
+        internal bool IsRowAction(DependencyObject element) => element == flpControls || element == reorderHandle;
+
+        internal void SetReorderAvailability(bool available, string reason)
+        {
+            if (reorderHandle == null) return;
+            var text = available ? ReorderLabel : reason ?? UnavailableReorderLabel;
+            reorderHandle.Cursor = available ? Cursors.SizeNS : Cursors.Arrow;
+            reorderHandle.Opacity = available ? 1 : 0.45;
+            reorderHandle.ToolTip = text;
+            System.Windows.Automation.AutomationProperties.SetName(reorderHandle, text);
+        }
+
+        private static string ReorderLabel =>
+            System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
+                ? "拖动调整菜单顺序" : "Drag to reorder";
+
+        private static string UnavailableReorderLabel =>
+            System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
+                ? "此菜单项当前无法调整顺序" : "This menu entry cannot be reordered";
+
+        private Border CreateReorderHandle()
+        {
+            var icon = new FluentIcon
+            {
+                Icon = AppGlyphs.Sort,
+                IconSize = IconSize.Size24,
+                FontSize = 16,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            icon.SetBinding(System.Windows.Controls.Control.ForegroundProperty,
+                new Binding(nameof(TextBlock.Foreground)) { Source = txtTitle });
+            var handle = new Border
+            {
+                Background = Brushes.Transparent,
+                Margin = new Thickness(6, 0, 0, 0),
+                Width = 24,
+                Height = 28,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon,
+            };
+            reorderHandle = handle;
+            grid.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+            foreach (UIElement child in grid.Children) Grid.SetColumn(child, Grid.GetColumn(child) + 1);
+            grid.Children.Add(handle);
+            return handle;
+        }
+
+        internal void AddUnavailableReorderHandle(string reason = null)
+        {
+            if (List.IsSearchResults || reorderHandle != null) return;
+            CreateReorderHandle();
+            SetReorderAvailability(false, reason);
+        }
+
+        internal void SetSearchNavigation(Action navigate)
+        {
+            txtTitle.Cursor = iconHost.Cursor = Cursors.Hand;
+            txtTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            SearchNavigation = navigate;
+        }
+
+        internal void AddReorderHandle(Func<MyListItem, bool> canMove, Action<MyListItem> move,
+            Func<bool> canStart = null)
+        {
+            if (List.IsSearchResults) return;
+            const string dataFormat = "ContextMenuManager.ReorderItem";
+            var handle = CreateReorderHandle();
+            SetReorderAvailability(true, null);
+
+            Point? start = null;
+            handle.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (List.IsOrderFiltered || !(canStart?.Invoke() ?? canMove(this))) return;
+                start = e.GetPosition(handle);
+                handle.CaptureMouse();
+                e.Handled = true;
+            };
+            handle.PreviewMouseLeftButtonUp += (_, _) =>
+            {
+                start = null;
+                handle.ReleaseMouseCapture();
+            };
+            handle.LostMouseCapture += (_, _) => start = null;
+            handle.PreviewMouseMove += (_, e) =>
+            {
+                if (start is not Point origin || e.LeftButton != MouseButtonState.Pressed) return;
+                var position = e.GetPosition(handle);
+                if (Math.Abs(position.Y - origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                start = null;
+                handle.ReleaseMouseCapture();
+                DragDrop.DoDragDrop(handle, new DataObject(dataFormat, this), DragDropEffects.Move);
+            };
+
+            MyListItem Source(DragEventArgs e) => e.Data.GetDataPresent(dataFormat, false)
+                ? e.Data.GetData(dataFormat, false) as MyListItem : null;
+            bool Accepts(MyListItem source) => source != null && !List.IsOrderFiltered &&
+                source.List == List && source != this && canMove(source);
+            Control.AllowDrop = true;
+            Control.DragOver += (_, e) =>
+            {
+                e.Effects = Accepts(Source(e)) ? DragDropEffects.Move : DragDropEffects.None;
+                e.Handled = true;
+            };
+            Control.Drop += (_, e) =>
+            {
+                var source = Source(e);
+                if (!Accepts(source)) return;
+                e.Handled = true;
+                move(source);
+            };
+        }
+
         public MyListItem(MyList list)
         {
             if (list != null)
@@ -154,7 +285,7 @@ namespace ContextMenuManager.Controls
                 txtTitle = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
                 flpControls = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0) };
 
-                Control.Height = 50;
+                Control.SetResourceReference(FrameworkElement.HeightProperty, "MenuRowHeight");
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -169,8 +300,6 @@ namespace ContextMenuManager.Controls
 
                 Control.Content = grid;
 
-                Control.MouseEnter += (s, e) => Control.Background = (SolidColorBrush)Application.Current.Resources["ListViewItemBackgroundPointerOver"];
-                Control.MouseLeave += (s, e) => Control.Background = Brushes.Transparent;
             }
         }
 
@@ -288,5 +417,26 @@ namespace ContextMenuManager.Controls
     public class MyUserControl : UserControl
     {
         public MyListItem Item { get; set; }
+        private bool menuSelected;
+
+        public MyUserControl()
+        {
+            Background = Brushes.Transparent;
+            MouseEnter += (_, _) => UpdateBackground();
+            MouseLeave += (_, _) => UpdateBackground();
+        }
+
+        internal void SetMenuSelected(bool selected)
+        {
+            menuSelected = selected;
+            UpdateBackground();
+        }
+
+        private void UpdateBackground()
+        {
+            if (menuSelected) SetResourceReference(BackgroundProperty, "MenuRowSelectedBrush");
+            else if (IsMouseOver) SetResourceReference(BackgroundProperty, "ListViewItemBackgroundPointerOver");
+            else Background = Brushes.Transparent;
+        }
     }
 }

@@ -74,6 +74,7 @@ namespace ContextMenuManager.Methods
             public static string LnkFile { get; set; }
             public static string UwpLnk { get; set; }
             public static string ExeFile { get; set; }
+            public static string DllFile { get; set; }
             public static string UnknownType { get; set; }
             public static string MenuAnalysis { get; set; }
             public static string CustomExtension { get; set; }
@@ -114,6 +115,7 @@ namespace ContextMenuManager.Methods
             public static string LnkFile { get; set; }
             public static string UwpLnk { get; set; }
             public static string ExeFile { get; set; }
+            public static string DllFile { get; set; }
             public static string UnknownType { get; set; }
             public static string MenuAnalysis { get; set; }
             public static string CustomExtension { get; set; }

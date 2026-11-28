@@ -44,7 +44,7 @@ namespace ContextMenuManager.Controls
         /// <summary>根据ShellNewPath的Classes键值扫描</summary>
         private void LoadLockItems()
         {
-            var extensions = (string[])Registry.GetValue(ShellNewPath, "Classes", null);
+            var extensions = Registry.GetValue(ShellNewPath, "Classes", null) as string[] ?? [];
             LoadItems([.. extensions]);
         }
 
@@ -98,14 +98,30 @@ namespace ContextMenuManager.Controls
 
         public void MoveItem(ShellNewItem shellNewItem, bool isUp)
         {
-            var index = GetItemIndex(shellNewItem);
-            index += isUp ? -1 : 1;
-            if (index == Controls.Count) return;
-            var ctr = Controls[index];
-            if (ctr.Item is ShellNewItem item && item.CanSort)
+            var index = GetItemIndex(shellNewItem) + (isUp ? -1 : 1);
+            var rows = Controls;
+            if (index >= 0 && index < rows.Count && rows[index].Item is ShellNewItem target)
+                MoveItem(shellNewItem, target);
+        }
+
+        internal bool CanMove(ShellNewItem source, ShellNewItem target) =>
+            !IsOrderFiltered && source.CanSort && target.CanSort &&
+            source.BeforeSeparator == target.BeforeSeparator &&
+            GetItemIndex(source) >= 0 && GetItemIndex(target) >= 0;
+
+        internal void MoveItem(ShellNewItem source, ShellNewItem target)
+        {
+            if (!CanMove(source, target) || source == target) return;
+            var originalIndex = GetItemIndex(source);
+            try
             {
-                SetItemIndex(shellNewItem, index);
+                SetItemIndex(source, GetItemIndex(target));
                 SaveSorting();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                SetItemIndex(source, originalIndex);
+                AppMessageBox.Show(ex.Message, icon: MessageBoxImage.Error);
             }
         }
 
@@ -264,6 +280,7 @@ namespace ContextMenuManager.Controls
                 get
                 {
                     using var key = RegistryEx.GetRegistryKey(ShellNewPath);
+                    if (key == null) return false;
                     var rs = key.GetAccessControl();
                     foreach (RegistryAccessRule rar in rs.GetAccessRules(true, true, typeof(NTAccount)))
                     {

@@ -2,6 +2,7 @@ using ContextMenuManager.Controls;
 using ContextMenuManager.Methods;
 using System;
 using System.IO;
+using System.Text;
 
 namespace ContextMenuManager
 {
@@ -10,6 +11,7 @@ namespace ContextMenuManager
         [STAThread]
         private static void Main()
         {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             // Check for logon restore command-line argument (silent background restore)
             var args = Environment.GetCommandLineArgs();
             if (args.Length > 1 && args[1].Equals(LogonTaskHelper.LogonRestoreArg, StringComparison.OrdinalIgnoreCase))
@@ -21,12 +23,9 @@ namespace ContextMenuManager
             // 启动WPF应用
             if (SingleInstance<App>.InitializeAsFirstInstance())
             {
-                // 初始化字符串、更新检查和XML字典
                 AppString.LoadStrings();
-                XmlDicHelper.ReloadDics();
 
                 using var application = new App();
-                application.InitializeComponent();
                 application.Run();
             }
         }

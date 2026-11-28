@@ -11,13 +11,14 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using DrawingSize = System.Drawing.Size;
 
 namespace ContextMenuManager
 {
     public partial class MainWindow : Window
     {
-        public static readonly string DefaultText = $"Ver: {InfoHelper.ProductVersion}    {InfoHelper.CompanyName}";
+        public static readonly string DefaultText = $"Ver: {InfoHelper.ProductVersion} {InfoHelper.CompanyName}";
 
         private ShellList ShellList { get => field ??= new(); }
         private ShellNewList ShellNewList { get => field ??= new(); }
@@ -28,9 +29,9 @@ namespace ContextMenuManager
         private DetailedEditList DetailedEditList { get => field ??= new(); }
         private GuidBlockedList GuidBlockedList { get => field ??= new(); }
         private IEList IEList { get => field ??= new(); }
-        private AppSettingView AppSettingView { get => field ??= new(); }
-        private LanguagesView LanguagesView { get => field ??= new(); }
-        private BackupView BackupView { get => field ??= new(); }
+        private AppSettingView AppSettingView { get => field ??= new() { OwnerWindow = this }; }
+        private LanguagesView LanguagesView { get => field ??= new() { OwnerWindow = this }; }
+        private BackupView BackupView { get => field ??= new() { OwnerWindow = this }; }
         private DictionariesView DictionariesView { get => field ??= new(); }
         private AboutAppView AboutAppView { get => field ??= new(); }
         private DonateView DonateView { get => field ??= new(); }
@@ -38,98 +39,30 @@ namespace ContextMenuManager
         private TextBox SearchBox { get; set; }
 
         private UIElement currentListControl;
-        private string currentTag;
         private int selectedToolBarIndex = 0;
+        private bool initialPagePending = true;
 
-        private readonly SearchService searchService = new();
-
-        // Toolbar button data: (label, icon glyph, tag prefix)
-        private readonly (string label, string glyph, int tagIndex)[] toolbarItems = new[]
-        {
-            ("", "\uE80F", 0),   // Home
-            ("", "\uE8A9", 1),   // Type
-            ("", "\uE90F", 2),   // Rule
-            ("", "\uE72C", 3),   // Refresh (not selectable)
-            ("", "\uE946", 4),   // About
-        };
-
-        // Sidebar items per toolbar tab (null = separator)
-        private static readonly string[] GeneralItems =
-        {
-            null, // placeholder for index alignment
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // placeholder
-            null, // separator
-            null, // New
-            null, // SendTo
-            null, // OpenWith
-            null, // separator
-            null, // WinX
-        };
-
-        private static readonly string[] TypeItems =
-        {
-            null, // LnkFile
-            null, // UwpLnk
-            null, // ExeFile
-            null, // UnknownType
-            null, // separator
-            null, // CustomExtension
-            null, // PerceivedType
-            null, // DirectoryType
-            null, // separator
-            null, // MenuAnalysis
-        };
-
-        private static readonly string[] OtherRuleItems =
-        {
-            null, // EnhanceMenu
-            null, // DetailedEdit
-            null, // separator
-            null, // DragDrop
-            null, // PublicReferences
-            null, // IEMenu
-            null, // separator
-            null, // GuidBlocked
-            null, // CustomRegPath
-        };
-
-        private static readonly string[] AboutItems =
-        {
-            null, // AppSetting
-            null, // AppLanguage
-            null, // BackupRestore
-            null, // Dictionaries
-            null, // AboutApp
-            null, // Donate
-        };
 
         private readonly int[] lastItemIndex = new int[5];
 
         public MainWindow()
         {
             InitializeComponent();
+            InitializeFileTypeActions();
+            InitializeMenuSelection();
+            VersionText.Text = DefaultText;
+            UpdateThemeButton();
 
             // 初始化搜索框
             SearchBox = new TextBox
             {
-                Width = 200,
+                Width = 300,
                 Height = 28,
                 Tag = AppString.Other.SearchContent ?? "Search..."
             };
 
             Title = AppString.General.AppName ?? "ContextMenuManager";
             Icon = AppResources.Logo.ToBitmapSource();
-            AppSettingView.OwnerWindow = this;
-            LanguagesView.OwnerWindow = this;
-            BackupView.OwnerWindow = this;
 
             // Restore saved window size
             var savedSize = AppConfig.MainWindowSize;
@@ -141,10 +74,21 @@ namespace ContextMenuManager
             Topmost = AppConfig.TopMost;
 
             BuildToolBar();
-            SwitchTab();
+            SwitchTab(loadContent: false);
 
-            // First-run language download prompt
-            Loaded += (_, _) => FirstRunDownloadLanguage();
+            ContentRendered += FinishStartup;
+        }
+
+        private void FinishStartup(object sender, EventArgs e)
+        {
+            ContentRendered -= FinishStartup;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!IsLoaded) return;
+                if (initialPagePending && !SearchIsActive) SwitchItem();
+                initialPagePending = false;
+                FirstRunDownloadLanguage();
+            }, DispatcherPriority.Background);
         }
 
         private void BuildToolBar()
@@ -183,29 +127,34 @@ namespace ContextMenuManager
                 ToolBar.AddButton(buttons[i], i != 3);
             }
 
-            // 刷新按钮不可选中
-            buttons[3].MouseDown += (_, e) =>
+            var refreshButton = buttons[3];
+            var refreshHelp = IsChinese
+                ? "左键刷新当前列表\n右键重启 Windows 资源管理器"
+                : "Left-click to refresh the current list\nRight-click to restart Windows Explorer";
+            refreshButton.ToolTip = refreshHelp;
+            System.Windows.Automation.AutomationProperties.SetHelpText(refreshButton, refreshHelp);
+            refreshButton.Click += (_, _) => RefreshApp();
+            refreshButton.PreviewMouseRightButtonUp += (_, e) =>
             {
-                if (e.ChangedButton == MouseButton.Left)
-                    RefreshApp();
+                e.Handled = true;
+                ExternalProgram.RestartExplorer();
+                ExplorerRestarter.Hide();
             };
 
             // 搜索框
-            ToolBar.AddSearchBox(SearchBox);
+            ToolBar.AddSearchBox(CreateSearchBoxHost());
 
             // 切换标签时显示/隐藏搜索框 + 切换侧边栏
             ToolBar.SelectedButtonChanged += (sender, e) =>
             {
                 ControlHelper.SetPlaceholderText(SearchBox, AppString.Other.SearchContent ?? "Search...");
-                SearchBox.Text = string.Empty;
-                SearchBox.Visibility = ToolBar.SelectedIndex == 4
+                searchBoxHost.Visibility = ToolBar.SelectedIndex == 4
                     ? Visibility.Collapsed
                     : Visibility.Visible;
                 OnToolBarSelectionChanged(sender, e);
             };
 
             SearchBox.TextChanged += SearchBox_TextChanged;
-            SearchBox.Visibility = Visibility.Visible;
 
             ToolBar.SelectedIndex = selectedToolBarIndex;
         }
@@ -220,34 +169,50 @@ namespace ContextMenuManager
             }
         }
 
-        private void SwitchTab()
+        private void SwitchTab(bool loadContent = true)
         {
-            SideBar.Items.Clear();
-            string[] items;
-            switch (selectedToolBarIndex)
+            var isFileTypes = selectedToolBarIndex == 1;
+            var items = selectedToolBarIndex switch
             {
-                case 0: items = GetGeneralItems(); break;
-                case 1: items = GetTypeItems(); break;
-                case 2: items = GetOtherRuleItems(); break;
-                case 4: items = GetAboutItems(); break;
-                default: return;
+                0 => GetGeneralItems(),
+                1 => FileTypeGroups.Select(group => group?.Title).ToArray(),
+                2 => GetOtherRuleItems(),
+                4 => GetAboutItems(),
+                _ => []
+            };
+
+            updatingSidebar = true;
+            try
+            {
+                SideBar.Items.Clear();
+                SideBar.ItemContainerStyle = selectedToolBarIndex is 0 or 1 or 2
+                    ? (Style)FindResource("CompactSidebarItemStyle")
+                    : null;
+                if (HasSearchEntry) SideBar.Items.Add(SearchListLabel);
+                foreach (var item in items)
+                    SideBar.Items.Add(item == null
+                        ? new iNKORE.UI.WPF.Modern.Controls.ListViewItem
+                        {
+                            Content = new Separator(),
+                            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                            Focusable = false,
+                            IsEnabled = false,
+                        }
+                        : item);
+
+                SideBar.SelectedIndex = Math.Min(lastItemIndex[selectedToolBarIndex] + SidebarOffset, SideBar.Items.Count - 1);
+                FileTypeSidebar.Visibility = isFileTypes ? Visibility.Visible : Visibility.Collapsed;
+                FileTypeGroupActions.Visibility = FileTypeSidebar.Visibility;
+                if (isFileTypes) SetFileTypeChildren(SelectedCategoryIndex, selectedTypeChildIndex);
+                else FileTypeChildren.ItemsSource = null;
+            }
+            finally
+            {
+                updatingSidebar = false;
             }
 
-            foreach (var item in items)
-            {
-                if (item == null)
-                {
-                    // Separator
-                    var sep = new Separator();
-                    SideBar.Items.Add(sep);
-                }
-                else
-                {
-                    SideBar.Items.Add(item);
-                }
-            }
-
-            SideBar.SelectedIndex = Math.Min(lastItemIndex[selectedToolBarIndex], SideBar.Items.Count - 1);
+            ResetTabSearch();
+            if (loadContent && !SearchIsActive) SwitchItem();
         }
 
         private string[] GetGeneralItems()
@@ -270,23 +235,6 @@ namespace ContextMenuManager
                 AppString.SideBar.OpenWith ?? "Open With",
                 null,
                 AppString.SideBar.WinX ?? "WinX",
-            };
-        }
-
-        private string[] GetTypeItems()
-        {
-            return new[]
-            {
-                AppString.SideBar.LnkFile ?? "Lnk File",
-                AppString.SideBar.UwpLnk ?? "UWP Lnk",
-                AppString.SideBar.ExeFile ?? "Exe File",
-                AppString.SideBar.UnknownType ?? "Unknown Type",
-                null,
-                AppString.SideBar.CustomExtension ?? "Custom Extension",
-                AppString.SideBar.PerceivedType ?? "Perceived Type",
-                AppString.SideBar.DirectoryType ?? "Directory Type",
-                null,
-                AppString.SideBar.MenuAnalysis ?? "Menu Analysis",
             };
         }
 
@@ -321,12 +269,38 @@ namespace ContextMenuManager
 
         private void SideBar_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (SideBar.SelectedIndex < 0) return;
+            if (updatingSidebar || selectingSearchResult || SideBar.SelectedIndex < 0 ||
+                SideBar.SelectedItem is not string) return;
+            if (selectedToolBarIndex == 1)
+                SetFileTypeChildren(SelectedCategoryIndex, SelectedCategoryIndex < 0 ? selectedTypeChildIndex : -1);
+            SidebarSelectionChanged();
+        }
+
+        private void SidebarSelectionChanged()
+        {
+            if (SelectedCategoryIndex >= 0) lastItemIndex[selectedToolBarIndex] = SelectedCategoryIndex;
+            if (HasSearchEntry && SelectedCategoryIndex < 0)
+            {
+                if (SearchIsActive) QueueTabSearch();
+                else ShowSearchView();
+                return;
+            }
+            if (SearchIsActive)
+            {
+                if (HasSearchEntry) ShowInteractiveCategory();
+                else QueueTabSearch();
+                return;
+            }
+            InteractiveSearchResults.Visibility = Visibility.Collapsed;
             SwitchItem();
         }
 
         private void SwitchItem()
         {
+            initialPagePending = false;
+            ClearMenuSelection();
+            SetMenuSelectionBarVisible(false);
+            ClearCategoryFilter();
             if (currentListControl is MyList myList)
             {
                 myList.ClearItems();
@@ -334,67 +308,50 @@ namespace ContextMenuManager
             currentListControl = null;
             WpfContentHost.Content = null;
             WpfContentHost.Visibility = Visibility.Collapsed;
+            ShellList.ReadOnlyLoad = selectingSearchResult;
 
-            lastItemIndex[selectedToolBarIndex] = SideBar.SelectedIndex;
+            if (SelectedCategoryIndex < 0)
+            {
+                UpdateStatusText(DefaultText);
+                return;
+            }
+
+            lastItemIndex[selectedToolBarIndex] = SelectedCategoryIndex;
 
             switch (selectedToolBarIndex)
             {
                 case 0: SwitchGeneralItem(); break;
-                case 1: SwitchTypeItem(); break;
+                case 1: SwitchTypeItem(); return;
                 case 2: SwitchOtherRuleItem(); break;
                 case 4: SwitchAboutItem(); break;
             }
 
-            UpdateStatusText(GetStatusText(currentTag));
+            var categories = selectedToolBarIndex < SearchScenes.Length ? SearchScenes[selectedToolBarIndex] : null;
+            var sidebarIndex = SelectedCategoryIndex;
+            UpdateStatusText(categories != null && sidebarIndex >= 0 && categories[sidebarIndex] is Scenes scene
+                ? GetStatusText(scene) : DefaultText);
         }
 
         private void SwitchGeneralItem()
         {
-            var idx = SideBar.SelectedIndex;
-            var scenes = new[]
-            {
-                Scenes.File, Scenes.Folder, Scenes.Directory, Scenes.Background,
-                Scenes.Desktop, Scenes.Drive, Scenes.AllObjects, Scenes.Computer,
-                Scenes.RecycleBin, Scenes.Library,
-            };
+            var idx = SelectedCategoryIndex;
+            var scenes = SearchScenes[0];
 
-            if (idx >= 0 && idx < scenes.Length)
+            if (idx is >= 0 and < 10 && scenes[idx] is Scenes scene)
             {
-                ShellList.Scene = scenes[idx];
+                ShellList.Scene = scene;
                 ShellList.LoadItems();
                 ShowControl(ShellList);
-                currentTag = $"shell_{scenes[idx]}";
                 return;
             }
 
             // New=11, SendTo=12, OpenWith=13, WinX=15
             switch (idx)
             {
-                case 11: ShellNewList.LoadItems(); ShowControl(ShellNewList); currentTag = "shell_new"; break;
-                case 12: SendToList.LoadItems(); ShowControl(SendToList); currentTag = "shell_sendto"; break;
-                case 13: OpenWithList.LoadItems(); ShowControl(OpenWithList); currentTag = "shell_openwith"; break;
-                case 15: WinXList.LoadItems(); ShowControl(WinXList); currentTag = "shell_winx"; break;
-            }
-        }
-
-        private void SwitchTypeItem()
-        {
-            var typeScenes = new Scenes?[]
-            {
-                Scenes.LnkFile, Scenes.UwpLnk, Scenes.ExeFile, Scenes.UnknownType,
-                null,
-                Scenes.CustomExtension, Scenes.PerceivedType, Scenes.DirectoryType,
-                null,
-                Scenes.MenuAnalysis,
-            };
-
-            var idx = SideBar.SelectedIndex;
-            if (idx >= 0 && idx < typeScenes.Length && typeScenes[idx].HasValue)
-            {
-                ShellList.Scene = typeScenes[idx].Value;
-                ShellList.LoadItems();
-                ShowControl(ShellList);
-                currentTag = $"type_{typeScenes[idx].Value}";
+                case 11: ShellNewList.LoadItems(); ShowControl(ShellNewList); break;
+                case 12: SendToList.LoadItems(); ShowControl(SendToList); break;
+                case 13: OpenWithList.LoadItems(); ShowControl(OpenWithList); break;
+                case 15: WinXList.LoadItems(readOnly: selectingSearchResult); ShowControl(WinXList); break;
             }
         }
 
@@ -406,41 +363,34 @@ namespace ContextMenuManager
                     EnhanceMenusList.ScenePath = null;
                     EnhanceMenusList.LoadItems();
                     ShowControl(EnhanceMenusList);
-                    currentTag = "rule_enhance";
                     break;
                 case 1:
                     DetailedEditList.GroupGuid = Guid.Empty;
                     DetailedEditList.LoadItems();
                     ShowControl(DetailedEditList);
-                    currentTag = "rule_detailed";
                     break;
                 case 3:
                     ShellList.Scene = Scenes.DragDrop;
                     ShellList.LoadItems();
                     ShowControl(ShellList);
-                    currentTag = "rule_dragdrop";
                     break;
                 case 4:
                     ShellList.Scene = Scenes.PublicReferences;
                     ShellList.LoadItems();
                     ShowControl(ShellList);
-                    currentTag = "rule_public";
                     break;
                 case 5:
                     IEList.LoadItems();
                     ShowControl(IEList);
-                    currentTag = "rule_ie";
                     break;
                 case 7:
                     GuidBlockedList.LoadItems();
                     ShowControl(GuidBlockedList);
-                    currentTag = "rule_guid";
                     break;
                 case 8:
                     ShellList.Scene = Scenes.CustomRegPath;
                     ShellList.LoadItems();
                     ShowControl(ShellList);
-                    currentTag = "rule_customreg";
                     break;
             }
         }
@@ -452,41 +402,37 @@ namespace ContextMenuManager
                 case 0:
                     AppSettingView.RefreshFromConfig();
                     ShowControl(AppSettingView);
-                    currentTag = "about_settings";
                     break;
                 case 1:
                     LanguagesView.LoadLanguages();
                     ShowControl(LanguagesView);
-                    currentTag = "about_language";
                     break;
                 case 2:
                     BackupView.LoadItems();
                     ShowControl(BackupView);
-                    currentTag = "about_backup";
                     break;
                 case 3:
                     DictionariesView.LoadText();
                     ShowControl(DictionariesView);
-                    currentTag = "about_dict";
                     break;
                 case 4:
                     AboutAppView.RefreshContent();
                     ShowControl(AboutAppView);
-                    currentTag = "about_app";
                     break;
                 case 5:
                     DonateView.RefreshContent();
                     ShowControl(DonateView);
-                    currentTag = "about_donate";
                     break;
             }
         }
 
         private void ShowControl(UIElement ctrl)
         {
+            if (ctrl is MyList list) list.UseCompactRows(selectedToolBarIndex is 0 or 2);
             WpfContentHost.Content = ctrl;
             WpfContentHost.Visibility = Visibility.Visible;
             currentListControl = ctrl;
+            SetMenuSelectionBarVisible(ctrl is MyList && selectedToolBarIndex is 0 or 1 or 2);
             if (ctrl is not MyList) UpdateStatusText(DefaultText);
         }
 
@@ -496,71 +442,8 @@ namespace ContextMenuManager
             AppConfig.ReloadConfig();
             GuidInfo.ReloadDics();
             XmlDicHelper.ReloadDics();
-            SwitchItem();
-        }
-
-        // Search
-
-        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            FilterItems(SearchBox.Text);
-        }
-
-        private void FilterItems(string filterText)
-        {
-            if (currentListControl is not MyList myList) return;
-
-            if (string.IsNullOrWhiteSpace(filterText))
-            {
-                RestoreOriginalListItems();
-                UpdateStatusText(GetStatusText(currentTag));
-                return;
-            }
-
-            if (!searchService.HasOriginalItems)
-            {
-                var items = myList.Controls.Select(c => c.Item).ToList();
-                searchService.Initialize(items);
-            }
-
-            var searchResults = searchService.Search(filterText);
-
-            myList.ClearItems();
-            foreach (var result in searchResults)
-            {
-                myList.AddItem(result.Item);
-            }
-
-            UpdateSearchStatus(searchResults.Count);
-        }
-
-        private void RestoreOriginalListItems()
-        {
-            if (currentListControl is MyList myList && searchService.HasOriginalItems)
-            {
-                myList.ClearItems();
-                foreach (var item in searchService.GetOriginalItems())
-                {
-                    myList.AddItem(item);
-                }
-                searchService.Clear();
-            }
-        }
-
-        private void UpdateSearchStatus(int visibleCount)
-        {
-            if (string.IsNullOrEmpty(SearchBox.Text))
-            {
-                UpdateStatusText(GetStatusText(currentTag));
-            }
-            else
-            {
-                var statusMsg = AppString.Other.StatusSearch ?? "Search '%searchText' - Find %visibleCount items (%totalCount items in total)";
-                statusMsg = statusMsg.Replace("%searchText", SearchBox.Text)
-                    .Replace("%visibleCount", visibleCount.ToString())
-                    .Replace("%totalCount", searchService.TotalItemCount.ToString());
-                UpdateStatusText(statusMsg);
-            }
+            if (SearchIsActive) ResetTabSearch();
+            else SwitchItem();
         }
 
         // Status bar
@@ -586,6 +469,7 @@ namespace ContextMenuManager
                 Scenes.LnkFile => AppString.StatusBar.LnkFile,
                 Scenes.UwpLnk => AppString.StatusBar.UwpLnk,
                 Scenes.ExeFile => AppString.StatusBar.ExeFile,
+                Scenes.DllFile => AppString.StatusBar.DllFile ?? "Context menu for DLL files",
                 Scenes.UnknownType => AppString.StatusBar.UnknownType,
                 Scenes.CustomExtension => AppString.StatusBar.CustomExtension,
                 Scenes.PerceivedType => AppString.StatusBar.PerceivedType,
@@ -602,59 +486,31 @@ namespace ContextMenuManager
             } ?? throw new ArgumentException("Unsupported scene for GetStatusText", nameof(scene));
         }
 
-        internal static string GetStatusText(string tag)
-        {
-            if (tag == null) return DefaultText;
-            return tag switch
-            {
-                "shell_file" => GetStatusText(Scenes.File),
-                "shell_folder" => GetStatusText(Scenes.Folder),
-                "shell_directory" => GetStatusText(Scenes.Directory),
-                "shell_background" => GetStatusText(Scenes.Background),
-                "shell_desktop" => GetStatusText(Scenes.Desktop),
-                "shell_drive" => GetStatusText(Scenes.Drive),
-                "shell_allobjects" => GetStatusText(Scenes.AllObjects),
-                "shell_computer" => GetStatusText(Scenes.Computer),
-                "shell_recyclebin" => GetStatusText(Scenes.RecycleBin),
-                "shell_library" => GetStatusText(Scenes.Library),
-                "shell_new" => GetStatusText(Scenes.New),
-                "shell_sendto" => GetStatusText(Scenes.SendTo),
-                "shell_openwith" => GetStatusText(Scenes.OpenWith),
-                "shell_winx" => GetStatusText(Scenes.WinX),
-                "type_lnk" => GetStatusText(Scenes.LnkFile),
-                "type_uwplnk" => GetStatusText(Scenes.UwpLnk),
-                "type_exe" => GetStatusText(Scenes.ExeFile),
-                "type_unknown" => GetStatusText(Scenes.UnknownType),
-                "type_custom" => GetStatusText(Scenes.CustomExtension),
-                "type_perceived" => GetStatusText(Scenes.PerceivedType),
-                "type_directory" => GetStatusText(Scenes.DirectoryType),
-                "type_menuanalysis" => GetStatusText(Scenes.MenuAnalysis),
-                "rule_enhance" => GetStatusText(Scenes.EnhanceMenu),
-                "rule_detailed" => GetStatusText(Scenes.DetailedEdit),
-                "rule_dragdrop" => GetStatusText(Scenes.DragDrop),
-                "rule_public" => GetStatusText(Scenes.PublicReferences),
-                "rule_ie" => GetStatusText(Scenes.InternetExplorer),
-                "rule_guid" => GetStatusText(Scenes.GuidBlocked),
-                "rule_customreg" => GetStatusText(Scenes.CustomRegPath),
-                "about_settings" => DefaultText,
-                "about_language" => DefaultText,
-                "about_backup" => DefaultText,
-                "about_dict" => DefaultText,
-                "about_app" => DefaultText,
-                "about_donate" => DefaultText,
-                _ => DefaultText
-            };
-        }
-
         private void UpdateStatusText(string text)
         {
-            StatusText.Text = text;
+            StatusText.Text = text == DefaultText ? string.Empty : text;
+        }
+
+        private void ThemeButton_Click(object sender, RoutedEventArgs e) => App.ToggleApplicationTheme();
+
+        internal void UpdateThemeButton()
+        {
+            var dark = App.IsDarkTheme;
+            UpdateSelectionColors(dark);
+            var chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+            var label = chinese
+                ? (dark ? "切换到浅色主题" : "切换到深色主题")
+                : (dark ? "Switch to light theme" : "Switch to dark theme");
+            ThemeButton.Content = dark ? "☀" : "☾";
+            ThemeButton.ToolTip = label;
+            System.Windows.Automation.AutomationProperties.SetName(ThemeButton, label);
         }
 
         // Window events
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
+            ResetTabSearch(restart: false);
             if (ExplorerRestarter.IsPendingRestart)
             {
                 var result = AppMessageBox.Show(
@@ -675,76 +531,33 @@ namespace ContextMenuManager
 
         internal void JumpToScene(Scenes scene)
         {
-            var tag = scene switch
+            var fileType = GetFileTypeLocations().FirstOrDefault(location => location.Scene == scene);
+            if (fileType != null)
             {
-                Scenes.File => "shell_file",
-                Scenes.Folder => "shell_folder",
-                Scenes.Directory => "shell_directory",
-                Scenes.Background => "shell_background",
-                Scenes.Desktop => "shell_desktop",
-                Scenes.Drive => "shell_drive",
-                Scenes.AllObjects => "shell_allobjects",
-                Scenes.Computer => "shell_computer",
-                Scenes.RecycleBin => "shell_recyclebin",
-                Scenes.Library => "shell_library",
-                Scenes.New => "shell_new",
-                Scenes.SendTo => "shell_sendto",
-                Scenes.OpenWith => "shell_openwith",
-                Scenes.WinX => "shell_winx",
-                Scenes.LnkFile => "type_lnk",
-                Scenes.UwpLnk => "type_uwplnk",
-                Scenes.ExeFile => "type_exe",
-                Scenes.UnknownType => "type_unknown",
-                Scenes.CustomExtension => "type_custom",
-                Scenes.PerceivedType => "type_perceived",
-                Scenes.DirectoryType => "type_directory",
-                Scenes.MenuAnalysis => "type_menuanalysis",
-                Scenes.EnhanceMenu => "rule_enhance",
-                Scenes.DetailedEdit => "rule_detailed",
-                Scenes.DragDrop => "rule_dragdrop",
-                Scenes.PublicReferences => "rule_public",
-                Scenes.CustomRegPath => "rule_customreg",
-                _ => null
-            } ?? throw new ArgumentException("Unsupported scene for JumpToScene", nameof(scene));
+                selectedTypeChildIndex = fileType.ChildIndex;
+                JumpToSidebar(1, fileType.PrimaryIndex);
+                return;
+            }
 
-            // Map scene to toolbar index and sidebar index
-            int toolbarIdx = scene switch
+            for (var tab = 0; tab < SearchScenes.Length; tab++)
             {
-                Scenes.File or Scenes.Folder or Scenes.Directory or Scenes.Background
-                    or Scenes.Desktop or Scenes.Drive or Scenes.AllObjects or Scenes.Computer
-                    or Scenes.RecycleBin or Scenes.Library or Scenes.New or Scenes.SendTo
-                    or Scenes.OpenWith or Scenes.WinX => 0,
-                Scenes.LnkFile or Scenes.UwpLnk or Scenes.ExeFile or Scenes.UnknownType
-                    or Scenes.CustomExtension or Scenes.PerceivedType or Scenes.DirectoryType
-                    or Scenes.MenuAnalysis => 1,
-                Scenes.EnhanceMenu or Scenes.DetailedEdit or Scenes.DragDrop
-                    or Scenes.PublicReferences or Scenes.InternetExplorer or Scenes.GuidBlocked
-                    or Scenes.CustomRegPath => 2,
-                _ => 0
-            };
+                var index = Array.IndexOf(SearchScenes[tab], (Scenes?)scene);
+                if (index < 0) continue;
+                JumpToSidebar(tab, index);
+                return;
+            }
 
-            int sidebarIdx = scene switch
-            {
-                Scenes.File => 0, Scenes.Folder => 1, Scenes.Directory => 2,
-                Scenes.Background => 3, Scenes.Desktop => 4, Scenes.Drive => 5,
-                Scenes.AllObjects => 6, Scenes.Computer => 7, Scenes.RecycleBin => 8,
-                Scenes.Library => 9, Scenes.New => 11, Scenes.SendTo => 12,
-                Scenes.OpenWith => 13, Scenes.WinX => 15,
-                Scenes.LnkFile => 0, Scenes.UwpLnk => 1, Scenes.ExeFile => 2,
-                Scenes.UnknownType => 3, Scenes.CustomExtension => 5,
-                Scenes.PerceivedType => 6, Scenes.DirectoryType => 7,
-                Scenes.MenuAnalysis => 9,
-                Scenes.EnhanceMenu => 0, Scenes.DetailedEdit => 1,
-                Scenes.DragDrop => 3, Scenes.PublicReferences => 4,
-                Scenes.InternetExplorer => 5, Scenes.GuidBlocked => 7,
-                Scenes.CustomRegPath => 8,
-                _ => 0
-            };
+            AppMessageBox.Show(IsChinese
+                ? "此文件类型入口已从导航中移除。"
+                : "This file type is no longer in the navigation list.");
+        }
 
-            selectedToolBarIndex = toolbarIdx;
-            ToolBar.SelectedIndex = toolbarIdx;
+        private void JumpToSidebar(int tab, int primaryIndex)
+        {
+            lastItemIndex[tab] = primaryIndex;
+            selectedToolBarIndex = tab;
+            ToolBar.SelectedIndex = tab;
             SwitchTab();
-            SideBar.SelectedIndex = sidebarIdx;
         }
 
         private void FirstRunDownloadLanguage()

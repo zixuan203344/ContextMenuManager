@@ -19,12 +19,27 @@
     WindowStartupLocation="CenterScreen"
     mc:Ignorable="d">
 
+    <Window.Resources>
+        <Style x:Key="CompactSidebarItemStyle" TargetType="{x:Type ui:ListViewItem}"
+               BasedOn="{StaticResource {x:Type ui:ListViewItem}}">
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Padding" Value="12,2"/>
+            <Setter Property="Margin" Value="0,1"/>
+        </Style>
+        <Style x:Key="FileTypeActionButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+    </Window.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="28"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Top Toolbar -->
@@ -36,23 +51,69 @@
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- Left Sidebar - using iNKORE ListView style -->
             <Border Grid.Column="0" Width="160" Background="Transparent" BorderBrush="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}" BorderThickness="0,0,1,0">
-                <ui:ListView x:Name="SideBar" Margin="0,4" SelectionChanged="SideBar_SelectionChanged"/>
+                <DockPanel>
+                    <StackPanel x:Name="FileTypeGroupActions" DockPanel.Dock="Top" Orientation="Horizontal"
+                                Margin="8,4,0,0" Visibility="Collapsed">
+                        <Button x:Name="AddFileTypeGroupButton" Style="{StaticResource FileTypeActionButtonStyle}"
+                                Content="+" Click="AddFileTypeGroup_Click"/>
+                        <Button x:Name="EditFileTypeGroupButton" Style="{StaticResource FileTypeActionButtonStyle}"
+                                Content="✎" Click="EditFileTypeGroup_Click"/>
+                        <Button x:Name="DeleteFileTypeGroupButton" Style="{StaticResource FileTypeActionButtonStyle}"
+                                Content="−" Click="DeleteFileTypeGroup_Click"/>
+                    </StackPanel>
+                    <ui:ListView x:Name="SideBar" Margin="0,4" SelectionChanged="SideBar_SelectionChanged"/>
+                </DockPanel>
+            </Border>
+
+            <Border x:Name="FileTypeSidebar" Grid.Column="1" Width="112" Visibility="Collapsed"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,4,0,0">
+                        <Button x:Name="AddFileTypeEntryButton" Style="{StaticResource FileTypeActionButtonStyle}"
+                                Content="+" Click="AddFileTypeEntry_Click"/>
+                        <Button x:Name="EditFileTypeEntryButton" Style="{StaticResource FileTypeActionButtonStyle}"
+                                Content="✎" Click="EditFileTypeEntry_Click"/>
+                        <Button x:Name="DeleteFileTypeEntryButton" Style="{StaticResource FileTypeActionButtonStyle}"
+                                Content="−" Click="DeleteFileTypeEntry_Click"/>
+                    </StackPanel>
+                    <ui:ListView x:Name="FileTypeChildren" Margin="0,4" DisplayMemberPath="Title"
+                                 ItemContainerStyle="{StaticResource CompactSidebarItemStyle}"
+                                 SelectionChanged="FileTypeChildren_SelectionChanged"/>
+                </DockPanel>
             </Border>
 
             <!-- Content Area -->
-            <Grid Grid.Column="1">
+            <Grid x:Name="MenuContentArea" Grid.Column="2" PreviewMouseLeftButtonDown="MenuContent_PreviewMouseLeftButtonDown">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
                 <controls:ExplorerRestarter x:Name="ExplorerRestarterBanner" Grid.Row="0" Margin="12,6"/>
-                <ContentControl x:Name="WpfContentHost" Grid.Row="1" Visibility="Collapsed"/>
+                <Border x:Name="MenuSelectionBar" Grid.Row="1" Visibility="Collapsed" Padding="14,4"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}" BorderThickness="0,0,0,1">
+                    <DockPanel LastChildFill="True">
+                        <ui:ToggleSwitch x:Name="MenuSelectionToggle" DockPanel.Dock="Right" MinWidth="0"
+                                         OnContent="{x:Null}" OffContent="{x:Null}" IsEnabled="False"
+                                         Toggled="MenuSelectionToggle_Toggled"/>
+                        <TextBlock x:Name="MenuSelectionText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </Border>
+                <ContentControl x:Name="WpfContentHost" Grid.Row="2" Visibility="Collapsed"/>
+                <ScrollViewer x:Name="InteractiveSearchResults" Grid.Row="2" Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="InteractiveSearchGroups"/>
+                </ScrollViewer>
+                <ListBox x:Name="SearchResultsList" Grid.Row="2" Visibility="Collapsed"
+                         DisplayMemberPath="DisplayText" MouseDoubleClick="RuleSearchResult_DoubleClick"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
             </Grid>
         </Grid>
 
@@ -60,10 +121,17 @@
         <Border Grid.Row="2" Height="1" Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
 
         <!-- Status Bar -->
-        <StatusBar Grid.Row="3" Background="Transparent">
-            <StatusBarItem VerticalAlignment="Stretch">
-                <TextBlock x:Name="StatusText" Padding="8,2" VerticalAlignment="Center"/>
-            </StatusBarItem>
-        </StatusBar>
+        <Grid Grid.Row="3" MinHeight="30" Margin="8,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Margin="0,0,8,0" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="VersionText" Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center"/>
+            <Button x:Name="ThemeButton" Grid.Column="2" Width="34" Height="26" Padding="0"
+                    Click="ThemeButton_Click"/>
+        </Grid>
     </Grid>
 </Window>

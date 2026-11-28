@@ -301,6 +301,11 @@ namespace ContextMenuManager.Controls
             TsiBeforeSeparator.Click += (sender, e) => MoveWithSeparator(TsiBeforeSeparator.Checked);
             BtnMoveUp.Click += (sender, e) => List?.MoveItem(this, true);
             BtnMoveDown.Click += (sender, e) => List?.MoveItem(this, false);
+            if (CanSort)
+                AddReorderHandle(source => source is ShellNewItem item && List.CanMove(item, this),
+                    source => List.MoveItem((ShellNewItem)source, this));
+            else
+                AddUnavailableReorderHandle();
         }
 
         private void EditInitialData()
@@ -318,7 +323,8 @@ namespace ContextMenuManager.Controls
         private void UpdateSortButtons()
         {
             // 按钮仅取决于项目是否可排序，与锁定状态无关
-            BtnMoveDown.Visibility = BtnMoveUp.Visibility = CanSort ? Visibility.Visible : Visibility.Collapsed;
+            BtnMoveDown.Visibility = BtnMoveUp.Visibility = CanSort && !List.IsSearchResults
+                ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void MoveWithSeparator(bool isBefore)

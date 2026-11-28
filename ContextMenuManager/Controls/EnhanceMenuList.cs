@@ -1,6 +1,11 @@
 using ContextMenuManager.Methods;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Security;
+using System.Windows;
 using System.Xml;
 
 namespace ContextMenuManager.Controls
@@ -8,6 +13,7 @@ namespace ContextMenuManager.Controls
     internal sealed class EnhanceMenuList : SwitchDicList // 其他菜单 增强菜单
     {
         public string ScenePath { get; set; }
+        internal bool ReadOnlyLoad { get; set; }
 
         public override void LoadItems()
         {
@@ -56,6 +62,7 @@ namespace ContextMenuManager.Controls
 
         private void LoadShellItems(XmlNode shellXN, FoldGroupItem groupItem)
         {
+            var items = new List<EnhanceShellItem>();
             foreach (XmlElement itemXE in shellXN.SelectNodes("Item"))
             {
                 if (!XmlDicHelper.FileExists(itemXE)) continue;
@@ -113,8 +120,95 @@ namespace ContextMenuManager.Controls
                     tip += AppString.Tip.CommandFiles;
                 }
                 ToolTipBox.SetToolTip(item.ChkVisible, tip);
+                items.Add(item);
                 AddItem(item);
             }
+            if (!ReadOnlyLoad && !IsSearchResults && items.Count > 1)
+                ConfigureShellSorting(groupItem, items);
+            if (!ReadOnlyLoad)
+                foreach (var item in items) item.AddUnavailableReorderHandle();
+        }
+
+        private void ConfigureShellSorting(FoldGroupItem group, List<EnhanceShellItem> rows)
+        {
+            var shellPath = ShellList.GetShellPath(group.GroupPath);
+            if (shellPath.Equals(ShellItem.CommandStorePath, StringComparison.OrdinalIgnoreCase)) return;
+            var names = StringComparer.OrdinalIgnoreCase;
+            var byName = rows
+                .Where(row => names.Equals(RegistryEx.GetParentPath(row.RegPath), shellPath))
+                .GroupBy(row => row.KeyName, names)
+                .Where(matches => matches.Count() == 1)
+                .ToDictionary(matches => matches.Key, matches => matches.Single(), names);
+            if (byName.Count < 2) return;
+
+            ShellVerbOrder displayedOrder = null;
+
+            bool CanMove(EnhanceShellItem source, EnhanceShellItem target) =>
+                displayedOrder?.TryMove(source.KeyName, target.KeyName, out _, out _) == true;
+
+            void ApplyOrder(ShellVerbOrder order)
+            {
+                displayedOrder = order;
+                foreach (var row in byName.Values)
+                    row.SetReorderAvailability(byName.Values.Any(target => CanMove(row, target)), null);
+
+                if (order == null) return;
+                var sorted = order.Order.Where(byName.ContainsKey).Select(name => byName[name]).ToArray();
+                var registered = sorted.ToHashSet();
+                var current = Controls.Skip(GetItemIndex(group) + 1).Take(rows.Count)
+                    .Select(control => (EnhanceShellItem)control.Item).ToArray();
+                var index = 0;
+                for (var i = 0; i < current.Length; i++)
+                    if (registered.Contains(current[i])) current[i] = sorted[index++];
+                var firstIndex = GetItemIndex(group) + 1;
+                for (var i = 0; i < current.Length; i++)
+                    if (GetItemIndex(current[i]) != firstIndex + i)
+                        SetItemIndex(current[i], firstIndex + i);
+            }
+
+            void RefreshOrder()
+            {
+                try
+                {
+                    using var key = RegistryEx.GetRegistryKeyWithoutTakingOwnership(shellPath);
+                    ApplyOrder(key == null ? null : new ShellVerbOrder(key));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                    ApplyOrder(null);
+                }
+            }
+
+            void Move(EnhanceShellItem source, EnhanceShellItem target)
+            {
+                try
+                {
+                    using var key = RegistryEx.GetRegistryKeyWithoutTakingOwnership(shellPath);
+                    var fresh = key == null ? null : new ShellVerbOrder(key);
+                    if (fresh == null || displayedOrder == null || !fresh.Order.SequenceEqual(displayedOrder.Order, names)
+                        || !fresh.TryMove(source.KeyName, target.KeyName, out var value, out var setPosition))
+                    {
+                        ApplyOrder(fresh);
+                        return;
+                    }
+
+                    ShellVerbOrder.Save(shellPath, source.KeyName, value, setPosition);
+                    ApplyOrder(new ShellVerbOrder(key));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                    AppMessageBox.Show(ex.Message, icon: MessageBoxImage.Error);
+                }
+            }
+
+            foreach (var item in byName.Values)
+            {
+                item.AddReorderHandle(source => source is EnhanceShellItem row && row.FoldGroupItem == group && CanMove(row, item),
+                    source => Move((EnhanceShellItem)source, item),
+                    () => byName.Values.Any(target => CanMove(item, target)));
+                item.RegistrationChanged += RefreshOrder;
+            }
+            RefreshOrder();
         }
 
         private void LoadShellExItems(XmlNode shellExXN, FoldGroupItem groupItem)
@@ -148,6 +242,7 @@ namespace ContextMenuManager.Controls
                     if (XmlDicHelper.JudgeCulture(tipXE)) tip = tipXE.GetAttribute("Text");
                 }
                 ToolTipBox.SetToolTip(item.ChkVisible, tip);
+                if (!ReadOnlyLoad) item.AddUnavailableReorderHandle();
                 AddItem(item);
             }
         }

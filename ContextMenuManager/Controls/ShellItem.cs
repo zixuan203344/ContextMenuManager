@@ -235,6 +235,7 @@ namespace ContextMenuManager.Controls
                         }
                         if (ShowAsDisabledIfHidden) DeleteSomeValues();
                     }
+                    if (List is ShellList shellList) shellList.RefreshSortingAfterToggle(this);
                 }
                 catch
                 {

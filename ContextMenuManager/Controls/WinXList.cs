@@ -15,18 +15,18 @@ namespace ContextMenuManager.Controls
         public static readonly string DefaultWinXPath = Environment.ExpandEnvironmentVariables(@"%SystemDrive%\Users\Default\AppData\Local\Microsoft\Windows\WinX");
         public static readonly string WinXDefaultPath = Environment.ExpandEnvironmentVariables(@"%LocalAppData%\Microsoft\Windows\WinXDefault");
 
-        public void LoadItems()
+        public void LoadItems(bool readOnly = false)
         {
             if (WinOsVersion.Current >= WinOsVersion.Win8)
             {
-                AppConfig.BackupWinX();
+                if (!readOnly) AppConfig.BackupWinX();
                 AddItem(new WinXSortableItem(this));
                 AddNewItem();
-                LoadWinXItems();
+                LoadWinXItems(readOnly);
             }
         }
 
-        private void LoadWinXItems()
+        private void LoadWinXItems(bool readOnly)
         {
             // 获取两处WinX目录下的所有文件夹路径
             var dirPaths1 = Directory.Exists(WinXPath) ? Directory.GetDirectories(WinXPath) : [];
@@ -57,7 +57,7 @@ namespace ContextMenuManager.Controls
                 AddItem(groupItem);
 
                 List<string> lnkPaths;
-                if (AppConfig.WinXSortable)
+                if (!readOnly && AppConfig.WinXSortable)
                 {
                     lnkPaths = GetSortedPaths(dirKeyPath, out var flag);
                     if (flag) sorted = true;
@@ -70,7 +70,7 @@ namespace ContextMenuManager.Controls
                 foreach (var path in lnkPaths)
                 {
                     var winXItem = new WinXItem(this, path, groupItem);
-                    winXItem.BtnMoveDown.Visibility = winXItem.BtnMoveUp.Visibility = AppConfig.WinXSortable ? Visibility.Visible : Visibility.Collapsed;
+                    ConfigureSorting(winXItem, !readOnly && AppConfig.WinXSortable);
                     AddItem(winXItem);
                     groupItem.AddWinXItem(winXItem);
                 }
@@ -80,6 +80,21 @@ namespace ContextMenuManager.Controls
                 ExplorerRestarter.Show();
                 AppMessageBox.Show(AppString.Message.WinXSorted);
             }
+        }
+
+        public override void ClearItems()
+        {
+            foreach (var row in Controls)
+                if (row.Item is WinXItem item) item.ShellLink.Dispose();
+            base.ClearItems();
+        }
+
+        private static void ConfigureSorting(WinXItem item, bool enabled)
+        {
+            item.BtnMoveDown.Visibility = item.BtnMoveUp.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (enabled)
+                item.AddReorderHandle(source => source is WinXItem shortcut && shortcut.CanMoveTo(item),
+                    source => ((WinXItem)source).MoveTo(item));
         }
 
         public static List<string> GetInkFiles(string dirKeyPath)
@@ -120,7 +135,7 @@ namespace ContextMenuManager.Controls
             else
             {
                 var dirPath = $@"{WinXPath}\{dirKeyPath}";
-                var lnkPaths = Directory.GetFiles(dirPath, "*.lnk");
+                var lnkPaths = Directory.Exists(dirPath) ? Directory.GetFiles(dirPath, "*.lnk") : [];
                 Array.Reverse(lnkPaths);
                 return [.. lnkPaths];
             }
@@ -234,7 +249,7 @@ namespace ContextMenuManager.Controls
                         if (ctr.Item is WinXGroupItem groupItem && groupItem.Text == dirName)
                         {
                             var item = new WinXItem(this, lnkPath, groupItem) { Visible = !groupItem.IsFold };
-                            item.BtnMoveDown.Visibility = item.BtnMoveUp.Visibility = AppConfig.WinXSortable ? Visibility.Visible : Visibility.Collapsed;
+                            ConfigureSorting(item, AppConfig.WinXSortable);
                             InsertItem(item, GetItemIndex(groupItem) + 1);
                             groupItem.AddWinXItem(item);
                             break;

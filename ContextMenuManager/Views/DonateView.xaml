@@ -23,25 +23,18 @@
                     TextAlignment="Center"
                     TextWrapping="Wrap" />
 
-                <Border Margin="0,24,0,0" Style="{StaticResource CardStyle}">
-                    <Image
-                        x:Name="QrImage"
-                        Width="420"
-                        Height="140"
-                        Cursor="Hand"
-                        MouseLeftButtonUp="QrImage_OnMouseLeftButtonUp"
-                        RenderOptions.BitmapScalingMode="HighQuality"
-                        Stretch="Uniform" />
+                <Border Margin="0,12,0,0" Style="{StaticResource CardStyle}">
+                    <UniformGrid Columns="2">
+                        <Image x:Name="WeChatQrImage" Width="210" Height="210" Margin="4,0,8,0"
+                               AutomationProperties.Name="WeChat"
+                               Source="/ContextMenuManager;component/Properties/Resources/Images/WeChatDonate.png"
+                               Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Image x:Name="AlipayQrImage" Width="210" Height="210" Margin="8,0,4,0"
+                               AutomationProperties.Name="Alipay"
+                               Source="/ContextMenuManager;component/Properties/Resources/Images/AlipayDonate.png"
+                               Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </UniformGrid>
                 </Border>
-
-                <Image
-                    x:Name="BuyMeCoffeeImage"
-                    Width="151"
-                    Height="38"
-                    Cursor="Hand"
-                    MouseLeftButtonUp="BuyMeCoffeeImage_OnMouseLeftButtonUp"
-                    RenderOptions.BitmapScalingMode="HighQuality"
-                    Stretch="Uniform" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

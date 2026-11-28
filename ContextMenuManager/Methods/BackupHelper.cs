@@ -35,7 +35,7 @@ namespace ContextMenuManager.Methods
         DragDrop, PublicReferences, InternetExplorer,
         // 其他规则——第三板块（不予备份）
         // 不予备份的场景
-        MenuAnalysis, CustomRegPath, CustomExtensionPerceivedType, GuidBlocked,
+        MenuAnalysis, CustomRegPath, CustomExtensionPerceivedType, GuidBlocked, DllFile, PresetExtension,
     };
 
     // 备份项目类型（新增备份类别处3）

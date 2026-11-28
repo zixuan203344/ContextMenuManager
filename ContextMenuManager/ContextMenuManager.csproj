@@ -10,7 +10,14 @@
     <ApplicationManifest>Properties\App.manifest</ApplicationManifest>
     <NoWarn>$(NoWarn);WFO1000;CA1416</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+		<Version Condition="'$(Version)' == ''">5.0.0.0</Version>
+		<GenerateAssemblyTitleAttribute>false</GenerateAssemblyTitleAttribute>
+		<GenerateAssemblyDescriptionAttribute>false</GenerateAssemblyDescriptionAttribute>
+		<GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
+		<GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
+		<GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
+		<GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
+		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
@@ -45,7 +52,10 @@
 	
   <ItemGroup>
     <Content Include="Properties\AppIcon.ico" />
-    <Resource Include="Properties\Resources\**\*.*" />
+    <Resource Include="Properties\Resources\**\*.*"
+              Exclude="Properties\Resources\Images\Donate.png;Properties\Resources\Images\BuyMeCoffe.png" />
+    <Resource Include="..\赞赏码、捐赠码\微信.png" Link="Properties\Resources\Images\WeChatDonate.png" />
+    <Resource Include="..\赞赏码、捐赠码\支付宝.png" Link="Properties\Resources\Images\AlipayDonate.png" />
   </ItemGroup>
 
   <ItemGroup>

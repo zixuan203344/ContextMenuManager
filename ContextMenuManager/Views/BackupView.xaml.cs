@@ -27,8 +27,6 @@ namespace ContextMenuManager.Views
         {
             InitializeComponent();
             DataContext = this;
-            LoadLabels();
-            LoadItems();
         }
 
         public void LoadItems()

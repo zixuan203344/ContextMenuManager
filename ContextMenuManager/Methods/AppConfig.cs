@@ -16,7 +16,6 @@ namespace ContextMenuManager.Methods
             CreateDirectory();
             ReloadConfig();
             LoadLanguage();
-            BackupWinX();
         }
 
 #if DEBUG
@@ -133,6 +132,12 @@ namespace ContextMenuManager.Methods
         {
             ConfigWriter.SetValue("Window", key, value);
             ReloadConfig();
+        }
+
+        public static bool? DarkTheme
+        {
+            get => GetWindowValue("Theme") switch { "Dark" => true, "Light" => false, _ => null };
+            set => SetWindowValue("Theme", value == true ? "Dark" : value == false ? "Light" : "");
         }
 
         public static void ReloadConfig()

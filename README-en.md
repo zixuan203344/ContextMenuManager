@@ -1,82 +1,87 @@
 **[简体中文](README.md)** | **English**
 
 <div align="center">
-    <img width="700" src="./Logo/Logo-en.png"></img>
+    <img width="700" src="./Logo/Logo-en.png" alt="ContextMenuManager">
 </div>
 <h1 align="center">ContextMenuManager</h1>
-<h4 align="center">A program to manage the Windows right-click context menu with support of Windows 7 - 11</h4>
+<h4 align="center">A right-click context menu manager for Windows</h4>
 
 <div align="center">
 
-![GitHub Release](https://img.shields.io/github/v/release/Jack251970/ContextMenuManager?label=Version)
-![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/Jack251970/ContextMenuManager/total?label=Downloads)
-[![Stars](https://img.shields.io/github/stars/Jack251970/ContextMenuManager?style=flat&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZlcnNpb249IjEiIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiI+PHBhdGggZD0iTTggLjI1YS43NS43NSAwIDAgMSAuNjczLjQxOGwxLjg4MiAzLjgxNSA0LjIxLjYxMmEuNzUuNzUgMCAwIDEgLjQxNiAxLjI3OWwtMy4wNDYgMi45Ny43MTkgNC4xOTJhLjc1MS43NTEgMCAwIDEtMS4wODguNzkxTDggMTIuMzQ3bC0zLjc2NiAxLjk4YS43NS43NSAwIDAgMS0xLjA4OC0uNzlsLjcyLTQuMTk0TC44MTggNi4zNzRhLjc1Ljc1IDAgMCAxIC40MTYtMS4yOGw0LjIxLS42MTFMNy4zMjcuNjY4QS43NS43NSAwIDAgMSA4IC4yNVoiIGZpbGw9IiNlYWM1NGYiLz48L3N2Zz4=&logoSize=auto&label=Stars)](https://github.com/Jack251970/ContextMenuManager/)
-![GitHub Issues or Pull Requests](https://img.shields.io/github/issues/Jack251970/ContextMenuManager?label=Issues)
+[GitHub Releases][releases] · [Changelog (Chinese)](CHANGELOG.md) · [Report an issue][issues]
 
 </div>
 
 ---
 
 ## 💕 Thanks
-* This project is based on [https://github.com/BluePointLilac/ContextMenuManager](https://github.com/BluePointLilac/ContextMenuManager), thanks to [蓝点lilac](https://github.com/BluePointLilac)!
-* Thanks to [澜芸](https://github.com/LanYun2022) and [KamilDev](https://github.com/KamilDev) for new icons!
+* Thanks to the original author, BluePointLilac, and upstream maintainer Jack251970. [Original project][original] · [Upstream project][upstream]
+* Thanks to LanYun and KamilDev for the icons. [LanYun][lanyun] · [KamilDev][kamil]
 
 ## 🚀 Download
-* [Latest Version][Latest]<br>
-  [Github Releases][GitHub Releases]<br>
-  [Gitee Releases][Gitee Releases]<br>
-* Note: Download the zip file (recommended) or the exe file in the Assets list
-* About .NET versions: This application is based on the the .Net 10, and it is compatible with Windows 7, 8, 8.1, 10, 11. For Windows 7, 8 and 8.1, please download versions 3.6.2.2 and earlier. Compatibility is no longer guaranteed for the latest versions.<br>
- If your device does not include .Net 10, you may need to install the appropriate [.NET SDK].
+
+Download the Windows x64 build under **Assets**. If you downloaded a ZIP archive, extract it and run `ContextMenuManager.exe`. [GitHub Releases][releases]
+
+The app is published as a single executable. It requires a Windows x64 system that supports .NET 10 and the **.NET 10 Desktop Runtime (x64)**. [Microsoft .NET 10 downloads][dotnet]
 
 ## ⭐ Features
-* Enable and disable context menu options for files, folders, submenus (e.g. open, send to), Internet Explorer, and Win+X, etc., and backup and restore right-click menus
-* Modify menu names and icons
-* Delete context menu entries
-* Navigate menus in the registry or File Explorer
-* Add custom menu items and commands
+* Manage context menu entries for files, folders, New, Send to, Open with, custom file types, Internet Explorer, and Win+X. Back up and restore context menus.
+* Add custom entries and commands, edit names and icons, locate associated registry keys and files, or delete entries.
+* Browse file types in two columns. Select a group and then a file type to see its menu entries. Groups cover DLLs, source code, images, office documents, and other common formats.
+* Add, edit, and delete groups and file types. Change a file type's display name and extension in the second column.
+* Type a query on the Home or File Types tab to open Search Results and find approximate matches across the current tab. Each result keeps its enable switch and settings button. Double-click a result to jump to its category and keep the filter applied.
+* Hold `Ctrl` to select individual entries or `Shift` to select a range. Use the switch at the top of the list to enable or disable the selected entries together. Use the drag handle to reorder entries that support it.
+* Switch between light and dark themes from the status bar. The main window appears before the Home menu finishes loading.
+* Left-click Refresh to reload the current list or right-click it to restart Windows Explorer.
 
-## 🖥️ Compatibility
-* Windows 7, 8, 8.1, 10, 11
-* 32 and 64 bit operating systems
-* Support for display scaling, optimal at 150% DPI
-* Localization support: contributions are welcome
+## 🛠️ Build from source
+
+On Windows, install the .NET 10 SDK and PowerShell 7 or later. Run the following command from the repository root. [Microsoft .NET 10 downloads][dotnet]
+
+```powershell
+.\build-versioned.ps1 -Publish
+```
+
+The executable is written to `ContextMenuManager/bin/Publish/ContextMenuManager.exe`. The script records the version after a successful build. Each of the last three components carries to the left at 16, so `5.0.0.15` is followed by `5.0.1.0`.
+
+The app supports high-DPI displays and localized interfaces. Translation contributions are welcome.
 
 ## 🖼️ Screenshots
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./Screenshot/Screenshot-en-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="./Screenshot/Screenshot-en.png">
-  <img alt="Screenshots" src="./Screenshot/Screenshot-en.png">
+  <source media="(prefers-color-scheme: dark)" srcset="./Screenshot/Screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./Screenshot/Screenshot.png">
+  <img alt="ContextMenuManager running on Windows" src="./Screenshot/Screenshot.png">
 </picture>
 
 ## 🪧 Notices
-* The program needs to read, write and delete a lot of registry entries and files, these behaviours are sensitive and may be mistakenly reported as viruses by Windows Defender, etc. If this happens, please add it to the whitelist by yourself.
+* The app manages Windows context menus through the registry and files. Prefer enabling or disabling entries where possible. Some entries can be hidden and restored using Windows registry settings.
 
 * Some special menu items (Shell extensions, file encryption, etc.) may not be displayed in the context menu, but will still show as enabled within the program; this is normal.
 
 * Different context menu manager programs may use different methods for disabling menu options. Using multiple managers at the same time is not recommended.
 
-* While other programs may use destructive methods, this program utilizes the registry keys provided by the system to hide menu items when possible.
-
-* If you have used other context menu managers in the past, use that program to restore the menu items before using this one in order to avoid any potential issues.
+* Entries disabled by another manager may only appear after you restore them with that manager.
 
 * This program is not designed to perform clean uninstalls; however, it can help you find the registry and file locations of menu items so that they can be modified. If you are not familiar with such operations, it is recommended you use the enable/disable functions only.
 
 ## 🏆 Contributors
 Thanks to our amazing contributors!
 
-[![ContextMenuManager Contributors](https://contrib.rocks/image?repo=Jack251970/ContextMenuManager)](https://github.com/Jack251970/ContextMenuManager/graphs/contributors)
+[![ContextMenuManager Contributors](https://contrib.rocks/image?repo=zixuan203344/ContextMenuManager)](https://github.com/zixuan203344/ContextMenuManager/graphs/contributors)
 
 Made with [contrib.rocks](https://contrib.rocks).
 
-  [Latest]: https://github.com/Jack251970/ContextMenuManager/releases/latest
-  [GitHub Releases]: https://github.com/Jack251970/ContextMenuManager/releases
-  [Gitee Releases]: https://gitee.com/Jack251970/ContextMenuManager/releases
-  [.NET SDK]: https://dotnet.microsoft.com/en-us/download/dotnet/10.0
+## ❤️ Donate
 
-## ❤️ Thank You
+If ContextMenuManager is useful to you, you can support the project through WeChat Pay or Alipay.
 
-If you are enjoying this plugin, then please support my work and enthusiasm by buying me a coffee on
-[https://ko-fi/jackye](https://ko-fi.com/jackye).
+<img src="./赞赏码、捐赠码/微信.png" width="180" alt="WeChat Pay donation QR code">
+<img src="./赞赏码、捐赠码/支付宝.png" width="180" alt="Alipay donation QR code">
 
-[<img style="float:left" src="https://user-images.githubusercontent.com/14358394/115450238-f39e8100-a21b-11eb-89d0-fa4b82cdbce8.png" width="200">](https://ko-fi.com/jackye)
+[releases]: https://github.com/zixuan203344/ContextMenuManager/releases
+[issues]: https://github.com/zixuan203344/ContextMenuManager/issues
+[original]: https://github.com/BluePointLilac/ContextMenuManager
+[upstream]: https://github.com/Jack251970/ContextMenuManager
+[lanyun]: https://github.com/LanYun2022
+[kamil]: https://github.com/KamilDev
+[dotnet]: https://dotnet.microsoft.com/en-us/download/dotnet/10.0

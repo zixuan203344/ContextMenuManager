@@ -1,9 +1,12 @@
 ﻿using ContextMenuManager.Controls.Interfaces;
 using ContextMenuManager.Methods;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Windows;
 using System.Windows.Controls;
 
 namespace ContextMenuManager.Controls
@@ -38,8 +41,10 @@ namespace ContextMenuManager.Controls
             get => filePath;
             set
             {
+                var nextLink = new ShellLink(value);
+                ShellLink?.Dispose();
                 filePath = value;
-                ShellLink = new ShellLink(value);
+                ShellLink = nextLink;
                 Text = ResourceString.StripMnemonics(ItemText);
                 if (List != null) Image = ItemImage;
             }
@@ -319,68 +324,128 @@ namespace ContextMenuManager.Controls
 
         private void MoveItem(bool isUp)
         {
-            var index = List.Controls.IndexOf(Control);
-            if (index == List.Controls.Count - 1) return;
-            index += isUp ? -1 : 1;
-            var ctr = List.Controls[index];
-            if (ctr.Item is WinXGroupItem) return;
-            if (ctr.Item is not WinXItem item) throw new InvalidOperationException("The item to move must be a WinXItem.");
+            var rows = List.Controls;
+            var index = List.GetItemIndex(this) + (isUp ? -1 : 1);
+            if (index >= 0 && index < rows.Count && rows[index].Item is WinXItem target)
+                MoveTo(target);
+        }
 
-            MoveFileItem(item, true, out var path1, out var path2);
-            if (WinOsVersion.Current >= WinOsVersion.Win11)
+        internal bool CanMoveTo(WinXItem target) =>
+            AppConfig.WinXSortable && !List.IsOrderFiltered && FoldGroupItem == target.FoldGroupItem &&
+            List.GetItemIndex(this) >= 0 && List.GetItemIndex(target) >= 0;
+
+        internal void MoveTo(WinXItem target)
+        {
+            if (target == this || !CanMoveTo(target)) return;
+            var from = List.GetItemIndex(this);
+            var to = List.GetItemIndex(target);
+            var first = Math.Min(from, to);
+            var previous = List.Controls.Skip(first).Take(Math.Abs(from - to) + 1).Select(row => (WinXItem)row.Item).ToList();
+            var ordered = new List<WinXItem>(previous);
+            ordered.RemoveAt(from - first);
+            ordered.Insert(to - first, this);
+
+            var moves = new List<ShortcutMove>();
+            var newPaths = new Dictionary<WinXItem, string>();
+            try
             {
-                MoveFileItem(item, false, out _, out _);
+                for (var i = 0; i < previous.Count; i++)
+                {
+                    var item = ordered[i];
+                    var prefix = previous[i].FileName.Split(" - ", 2)[0];
+                    var itemName = item.FileName.Split(" - ", 2);
+                    if (!int.TryParse(prefix, out _) || itemName.Length != 2)
+                        throw new IOException("Win+X shortcuts must be numbered before reordering.");
+                    var nextName = $"{prefix} - {itemName[1]}";
+                    var newPath = Path.Combine(Path.GetDirectoryName(item.FilePath), nextName);
+                    newPaths.Add(item, newPath);
+                    AddShortcutMove(moves, item.FilePath, newPath);
+                    if (WinOsVersion.Current >= WinOsVersion.Win11 && item.ItemVisible && File.Exists(item.DefaultFilePath))
+                    {
+                        var defaultPath = item.DefaultFilePath;
+                        AddShortcutMove(moves, defaultPath, Path.Combine(Path.GetDirectoryName(defaultPath), nextName));
+                    }
+                }
+                ApplyShortcutMoves(moves);
             }
-
-            FilePath = path1;
-            RefreshKeyPath();
-            item.FilePath = path2;
-            item.RefreshKeyPath();
-            List.SetItemIndex(this, index);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or AggregateException)
+            {
+                AppMessageBox.Show(ex.Message, icon: MessageBoxImage.Error);
+                return;
+            }
+            foreach (var (item, path) in newPaths)
+            {
+                item.FilePath = path;
+                item.RefreshKeyPath();
+            }
+            List.SetItemIndex(this, to);
             ExplorerRestarter.Show();
         }
-        private void MoveFileItem(WinXItem item, bool isWinX, out string path1, out string path2)
+
+        private sealed record ShortcutMove(string Original, string Destination)
         {
-            var itemVisible1 = ItemVisible;
-            var itemVisible2 = item.ItemVisible;
+            public string Temporary { get; } = Path.Combine(Path.GetDirectoryName(Original), $".{Guid.NewGuid():N}.tmp");
+            public string DisplayName { get; } = DesktopIni.GetLocalizedFileNames(Original);
+        }
 
-            if (!isWinX && !itemVisible1)
-            {
-                path1 = null;
-            }
-            else
-            {
-                // 获取旧路径
-                var meFilePath1 = isWinX ? FilePath : DefaultFilePath;
-                // 删除旧的本地化文件名
-                var name1 = DesktopIni.GetLocalizedFileNames(meFilePath1);
-                DesktopIni.DeleteLocalizedFileNames(meFilePath1);
-                // 获取新路径
-                var meDirPath1 = Path.GetDirectoryName(meFilePath1);
-                var fileName1 = $@"{item.FileName[..2]}{FileName[2..]}";
-                path1 = $@"{meDirPath1}\{fileName1}";
-                path1 = ObjectPath.GetNewPathWithIndex(path1, ObjectPath.PathType.File);
-                // 移动文件至新路径
-                File.Move(meFilePath1, path1);
-                // 创建新的本地化文件名
-                if (name1 != string.Empty) DesktopIni.SetLocalizedFileNames(path1, name1);
-            }
+        private static void AddShortcutMove(List<ShortcutMove> moves, string original, string destination)
+        {
+            if (!original.Equals(destination, StringComparison.OrdinalIgnoreCase))
+                moves.Add(new ShortcutMove(original, destination));
+        }
 
-            if (!isWinX && !itemVisible2)
+        private static void ApplyShortcutMoves(List<ShortcutMove> moves)
+        {
+            var originals = moves.Select(move => move.Original).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var move in moves)
             {
-                path2 = null;
+                if (File.Exists(move.Destination) && !originals.Contains(move.Destination))
+                    throw new IOException($"Win+X: {move.Destination}");
             }
-            else
+            var metadata = moves.Select(move => DesktopIni.GetDesktopIniPath(move.Original))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(path => path, path => File.Exists(path) ? File.ReadAllBytes(path) : null);
+            var staged = new List<ShortcutMove>();
+            var completed = new List<ShortcutMove>();
+            var updateMetadata = false;
+            try
             {
-                var meFilePath2 = isWinX ? item.FilePath : item.DefaultFilePath;
-                var name2 = DesktopIni.GetLocalizedFileNames(meFilePath2);
-                DesktopIni.DeleteLocalizedFileNames(meFilePath2);
-                var fileName2 = $@"{FileName[..2]}{item.FileName[2..]}";
-                var meDirPath2 = Path.GetDirectoryName(meFilePath2);
-                path2 = $@"{meDirPath2}\{fileName2}";
-                path2 = ObjectPath.GetNewPathWithIndex(path2, ObjectPath.PathType.File);
-                File.Move(meFilePath2, path2);
-                if (name2 != string.Empty) DesktopIni.SetLocalizedFileNames(path2, name2);
+                foreach (var move in moves)
+                {
+                    File.Move(move.Original, move.Temporary);
+                    staged.Add(move);
+                }
+                foreach (var move in staged)
+                {
+                    File.Move(move.Temporary, move.Destination);
+                    completed.Add(move);
+                }
+                updateMetadata = true;
+                foreach (var move in moves) DesktopIni.DeleteLocalizedFileNames(move.Original);
+                foreach (var move in moves)
+                    if (!string.IsNullOrEmpty(move.DisplayName))
+                        DesktopIni.SetLocalizedFileNames(move.Destination, move.DisplayName);
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                var failures = new List<Exception> { failure };
+                void Restore(Action action)
+                {
+                    try { action(); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                    { failures.Add(error); }
+                }
+                foreach (var move in completed) Restore(() => File.Move(move.Destination, move.Temporary));
+                foreach (var move in staged) Restore(() => File.Move(move.Temporary, move.Original));
+                if (updateMetadata)
+                    foreach (var (path, content) in metadata)
+                        Restore(() =>
+                        {
+                            if (content == null) File.Delete(path);
+                            else File.WriteAllBytes(path, content);
+                        });
+                if (failures.Count > 1) throw new AggregateException(failures);
+                throw;
             }
         }
 

@@ -2,24 +2,37 @@
 using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
 using System.Xml;
 
 namespace ContextMenuManager.Methods
 {
     internal static class XmlDicHelper
     {
-        public static readonly List<XmlDocument> EnhanceMenusDic = new();
-        public static readonly List<XmlDocument> DetailedEditDic = new();
-        public static readonly List<XmlDocument> UwpModeItemsDic = new();
-        public static readonly Dictionary<string, bool> EnhanceMenuPathDic
-            = new(StringComparer.OrdinalIgnoreCase);
-        public static readonly Dictionary<Guid, bool> DetailedEditGuidDic = new();
+        private static Lazy<DictionarySnapshot> dictionaries = new(LoadDictionaries);
+        private static readonly Lock dictionaryFileLock = new();
 
-        /// <summary>重新加载字典</summary>
-        public static void ReloadDics()
+        private static DictionarySnapshot Current => Volatile.Read(ref dictionaries).Value;
+        public static IReadOnlyList<XmlDocument> EnhanceMenusDic => Current.EnhanceMenus;
+        public static IReadOnlyList<XmlDocument> DetailedEditDic => Current.DetailedEdit;
+        public static IReadOnlyList<XmlDocument> UwpModeItemsDic => Current.UwpModeItems;
+        public static IReadOnlyDictionary<string, bool> EnhanceMenuPathDic => Current.EnhanceMenuPaths;
+        public static IReadOnlyDictionary<Guid, bool> DetailedEditGuidDic => Current.DetailedEditGuids;
+
+        private sealed record DictionarySnapshot(
+            XmlDocument[] EnhanceMenus, XmlDocument[] DetailedEdit, XmlDocument[] UwpModeItems,
+            Dictionary<string, bool> EnhanceMenuPaths, Dictionary<Guid, bool> DetailedEditGuids);
+
+        public static void ReloadDics() =>
+            Volatile.Write(ref dictionaries, new Lazy<DictionarySnapshot>(LoadDictionaries));
+
+        private static DictionarySnapshot LoadDictionaries()
         {
             XmlDocument LoadXml(string xmlPath)
             {
@@ -34,52 +47,53 @@ namespace ContextMenuManager.Methods
                 }
                 catch (Exception e)
                 {
-                    AppMessageBox.Show(e.Message + "\n" + xmlPath);
+                    Debug.WriteLine(e);
+                    // Do not call a modal dialog while the lazy snapshot is still initializing.
+                    Application.Current?.Dispatcher.InvokeAsync(
+                        () => AppMessageBox.Show(e.Message + "\n" + xmlPath), DispatcherPriority.Background);
                     return null;
                 }
             }
 
-            void LoadDic(List<XmlDocument> dic, string webPath, string userPath, string defaultContent)
+            XmlDocument[] LoadDic(string webPath, string userPath, Func<string> defaultContent)
             {
-                if (!File.Exists(webPath)) File.WriteAllText(webPath, defaultContent, Encoding.Unicode);
-                dic.Clear();
-                dic.Add(LoadXml(webPath));
-                dic.Add(LoadXml(userPath));
+                lock (dictionaryFileLock)
+                {
+                    if (!File.Exists(webPath)) File.WriteAllText(webPath, defaultContent(), Encoding.Unicode);
+                }
+                return [LoadXml(webPath), LoadXml(userPath)];
             }
 
-            LoadDic(UwpModeItemsDic, AppConfig.WebUwpModeItemsDic,
-                AppConfig.UserUwpModeItemsDic, AppResources.UwpModeItemsDic);
-            LoadDic(EnhanceMenusDic, AppConfig.WebEnhanceMenusDic,
-                AppConfig.UserEnhanceMenusDic, AppResources.EnhanceMenusDic);
-            LoadDic(DetailedEditDic, AppConfig.WebDetailedEditDic,
-                AppConfig.UserDetailedEditDic, AppResources.DetailedEditDic);
+            var uwpModeItems = LoadDic(AppConfig.WebUwpModeItemsDic,
+                AppConfig.UserUwpModeItemsDic, () => AppResources.UwpModeItemsDic);
+            var enhanceMenus = LoadDic(AppConfig.WebEnhanceMenusDic,
+                AppConfig.UserEnhanceMenusDic, () => AppResources.EnhanceMenusDic);
+            var detailedEdit = LoadDic(AppConfig.WebDetailedEditDic,
+                AppConfig.UserDetailedEditDic, () => AppResources.DetailedEditDic);
 
-            EnhanceMenuPathDic.Clear();
-            for (var i = 0; i < 2; i++)
+            var enhanceMenuPaths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < enhanceMenus.Length; i++)
             {
-                var doc = EnhanceMenusDic[i];
+                var doc = enhanceMenus[i];
                 if (doc?.DocumentElement == null) continue;
                 foreach (XmlNode pathXN in doc.SelectNodes("Data/Group/RegPath"))
                 {
-                    if (EnhanceMenuPathDic.ContainsKey(pathXN.InnerText)) continue;
-                    EnhanceMenuPathDic.Add(pathXN.InnerText, i == 1);
+                    enhanceMenuPaths.TryAdd(pathXN.InnerText, i == 1);
                 }
             }
 
-            DetailedEditGuidDic.Clear();
-            for (var i = 0; i < 2; i++)
+            var detailedEditGuids = new Dictionary<Guid, bool>();
+            for (var i = 0; i < detailedEdit.Length; i++)
             {
-                var doc = DetailedEditDic[i];
+                var doc = detailedEdit[i];
                 if (doc?.DocumentElement == null) continue;
                 foreach (XmlNode guidXN in doc.SelectNodes("Data/Group/Guid"))
                 {
                     if (Guid.TryParse(guidXN.InnerText, out var guid))
-                    {
-                        if (DetailedEditGuidDic.ContainsKey(guid)) continue;
-                        DetailedEditGuidDic.Add(guid, i == 1);
-                    }
+                        detailedEditGuids.TryAdd(guid, i == 1);
                 }
             }
+            return new DictionarySnapshot(enhanceMenus, detailedEdit, uwpModeItems, enhanceMenuPaths, detailedEditGuids);
         }
 
         public static bool JudgeOSVersion(XmlNode itemXN)

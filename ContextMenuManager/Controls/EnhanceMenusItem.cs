@@ -12,6 +12,8 @@ namespace ContextMenuManager.Controls
     internal sealed class EnhanceShellItem : FoldSubItem, IChkVisibleItem
     {
         public string RegPath { get; set; }
+        internal string KeyName => RegistryEx.GetKeyName(RegPath);
+        internal event Action RegistrationChanged;
         public XmlElement ItemXE { get; set; }
         public VisibleCheckBox ChkVisible { get; set; }
 
@@ -26,6 +28,7 @@ namespace ContextMenuManager.Controls
             {
                 if (value) WriteSubKeysValue(ItemXE, RegPath);
                 else RegistryEx.DeleteKeyTree(RegPath);
+                RegistrationChanged?.Invoke();
             }
         }
 

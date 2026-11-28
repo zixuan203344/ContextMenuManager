@@ -19,6 +19,7 @@ namespace ContextMenuManager.Controls.Interfaces
 
         private bool _loading;
         private bool _reverted;
+        private bool _initialized;
 
         public VisibleCheckBox()
         {
@@ -38,13 +39,17 @@ namespace ContextMenuManager.Controls.Interfaces
                 try
                 {
                     IsOn = item.ItemVisible;
+                    if (!_initialized)
+                    {
+                        CheckChanged += () => item.ItemVisible = IsOn;
+                        _initialized = true;
+                    }
                     if (listItem is FoldSubItem subItem && subItem.FoldGroupItem != null) return;
                     if (isShellStoreDialog) return;
-                    if (AppConfig.HideDisabledItems) listItem.Visible = IsOn;
+                    if (AppConfig.HideDisabledItems && !listItem.List.IsSearchResults) listItem.Visible = IsOn;
                 }
                 finally
                 {
-                    CheckChanged += () => item.ItemVisible = IsOn;
                     _loading = false;
                 }
             };
@@ -52,7 +57,30 @@ namespace ContextMenuManager.Controls.Interfaces
 
         private void VisibleCheckBox_Toggled(object sender, RoutedEventArgs e)
         {
-            CheckChanged?.Invoke();
+            if (!_loading) CheckChanged?.Invoke();
+        }
+
+        internal bool TrySetMenuVisibility(IChkVisibleItem item, bool enabled)
+        {
+            var current = item.ItemVisible;
+            SetDisplayState(current);
+            if (current != enabled) IsOn = enabled;
+            current = item.ItemVisible;
+            SetDisplayState(current);
+            return current == enabled;
+        }
+
+        private void SetDisplayState(bool enabled)
+        {
+            _loading = true;
+            try
+            {
+                IsOn = enabled;
+            }
+            finally
+            {
+                _loading = false;
+            }
         }
 
         protected override void OnToggled()

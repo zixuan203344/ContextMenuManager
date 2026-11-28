@@ -4,9 +4,9 @@ using iNKORE.UI.WPF.Modern.Common;
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;
-using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace ContextMenuManager
 {
@@ -38,27 +38,38 @@ namespace ContextMenuManager
 
             Current.MainWindow = new MainWindow();
 
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
             RegisterExitEvents();
 
             Current.MainWindow.Show();
 
-            Updater.PeriodicUpdate();
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (MainWindow?.IsLoaded == true) Updater.PeriodicUpdate();
+            }, DispatcherPriority.ApplicationIdle);
         }
 
         private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
             if (e.Category == UserPreferenceCategory.General)
             {
-                UpdateApplicationTheme();
+                Dispatcher.InvokeAsync(UpdateApplicationTheme);
             }
+        }
+
+        internal static bool IsDarkTheme => ThemeManager.Current.ApplicationTheme == ApplicationTheme.Dark;
+
+        internal static void ToggleApplicationTheme()
+        {
+            AppConfig.DarkTheme = !IsDarkTheme;
+            UpdateApplicationTheme();
         }
 
         private static void UpdateApplicationTheme()
         {
-            var isDarkMode = IsSystemDarkModeEnabled();
+            var isDarkMode = AppConfig.DarkTheme ?? IsSystemDarkModeEnabled();
             ThemeManager.Current.ApplicationTheme = isDarkMode ? ApplicationTheme.Dark : ApplicationTheme.Light;
+            if (Current.MainWindow is MainWindow window) window.UpdateThemeButton();
         }
 
         private void RegisterExitEvents()

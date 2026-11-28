@@ -169,7 +169,8 @@ namespace ContextMenuManager.Controls
 
         public static string GetOpenModePath(string extension)
         {
-            return extension != null ? $@"{RegistryEx.CLASSES_ROOT}\{GetOpenMode(extension)}" : null;
+            var mode = GetOpenMode(extension);
+            return string.IsNullOrEmpty(mode) ? null : $@"{RegistryEx.CLASSES_ROOT}\{mode}";
         }
 
         private static string GetPerceivedType(string extension)
@@ -178,6 +179,15 @@ namespace ContextMenuManager.Controls
         }
 
         public Scenes Scene { get; set; }
+        internal bool ReadOnlyLoad { get; set; }
+        internal string PresetExtension { get; set; }
+        private readonly Dictionary<string, ShellVerbOrder> shellOrders = new(StringComparer.OrdinalIgnoreCase);
+
+        public override void ClearItems()
+        {
+            shellOrders.Clear();
+            base.ClearItems();
+        }
 
         public void LoadItems()
         {
@@ -216,6 +226,11 @@ namespace ContextMenuManager.Controls
                     scenePath = MENUPATH_UWPLNK; break;
                 case Scenes.ExeFile:
                     scenePath = GetSysAssExtPath(".exe"); break;
+                case Scenes.DllFile:
+                    scenePath = GetSysAssExtPath(".dll"); break;
+                case Scenes.PresetExtension:
+                    LoadPresetExtensionItems();
+                    return;
                 case Scenes.UnknownType:
                     scenePath = MENUPATH_UNKNOWN; break;
                 case Scenes.CustomExtension:
@@ -277,14 +292,17 @@ namespace ContextMenuManager.Controls
             {
                 case Scenes.Background:
                     var item = new VisibleRegRuleItem(this, VisibleRegRuleItem.CustomFolder);
+                    item.AddUnavailableReorderHandle();
                     AddItem(item);
                     break;
                 case Scenes.Computer:
                     item = new VisibleRegRuleItem(this, VisibleRegRuleItem.NetworkDrive);
+                    item.AddUnavailableReorderHandle();
                     AddItem(item);
                     break;
                 case Scenes.RecycleBin:
                     item = new VisibleRegRuleItem(this, VisibleRegRuleItem.RecycleBinProperties);
+                    item.AddUnavailableReorderHandle();
                     AddItem(item);
                     break;
                 case Scenes.Library:
@@ -293,6 +311,9 @@ namespace ContextMenuManager.Controls
                     break;
                 case Scenes.ExeFile:
                     LoadItems(GetOpenModePath(".exe"));
+                    break;
+                case Scenes.DllFile:
+                    LoadItems(GetOpenModePath(".dll"));
                     break;
                 case Scenes.CustomExtension:
                 case Scenes.PerceivedType:
@@ -309,33 +330,132 @@ namespace ContextMenuManager.Controls
             }
         }
 
-        private void LoadItems(string scenePath)
+        private void LoadPresetExtensionItems()
         {
-            if (scenePath == null) return;
-            RegTrustedInstaller.TakeRegKeyOwnerShip(scenePath);
-            LoadShellItems(GetShellPath(scenePath));
-            LoadShellExItems(GetShellExPath(scenePath));
+            if (string.IsNullOrEmpty(PresetExtension)) return;
+
+            var systemAssociation = GetSysAssExtPath(PresetExtension);
+            var extensionKey = $@"{RegistryEx.CLASSES_ROOT}\{PresetExtension}";
+            var fileAssociation = GetOpenModePath(PresetExtension);
+            if (!ReadOnlyLoad) AddNewItem(systemAssociation);
+
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in new[] { systemAssociation, extensionKey, fileAssociation })
+            {
+                if (path != null && paths.Add(path)) LoadItems(path, takeOwnership: false);
+            }
         }
 
-        private void LoadShellItems(string shellPath)
+        private void LoadItems(string scenePath, bool takeOwnership = true)
+        {
+            if (scenePath == null) return;
+            if (takeOwnership && !ReadOnlyLoad) RegTrustedInstaller.TakeRegKeyOwnerShip(scenePath);
+            LoadShellItems(GetShellPath(scenePath), takeOwnership);
+            LoadShellExItems(GetShellExPath(scenePath), takeOwnership);
+        }
+
+        private void LoadShellItems(string shellPath, bool takeOwnership)
         {
             using var shellKey = RegistryEx.GetRegistryKey(shellPath);
             if (shellKey == null) return;
-            RegTrustedInstaller.TakeRegTreeOwnerShip(shellKey.Name);
-            foreach (var keyName in shellKey.GetSubKeyNames())
+            if (takeOwnership && !ReadOnlyLoad) RegTrustedInstaller.TakeRegTreeOwnerShip(shellKey.Name);
+            ShellVerbOrder order = null;
+            if (!ReadOnlyLoad && Scene != Scenes.MenuAnalysis && !shellPath.Equals(ShellItem.CommandStorePath, StringComparison.OrdinalIgnoreCase))
+            {
+                order = new ShellVerbOrder(shellKey);
+                shellOrders[shellPath] = order;
+            }
+            foreach (var keyName in order?.Order ?? shellKey.GetSubKeyNames())
             {
                 var item = new ShellItem(this, $@"{shellPath}\{keyName}", false);
+                if (order != null)
+                {
+                    item.AddReorderHandle(source => source is ShellItem verb &&
+                        string.Equals(RegistryEx.GetParentPath(verb.RegPath), shellPath, StringComparison.OrdinalIgnoreCase) &&
+                        shellOrders[shellPath].TryMove(verb.KeyName, item.KeyName, out _, out _),
+                        source => MoveShellItem(shellPath, (ShellItem)source, item),
+                        () => shellOrders[shellPath].CanStart(item.KeyName));
+                    UpdateShellHandle(item, order);
+                }
                 AddItem(item);
             }
         }
 
-        private void LoadShellExItems(string shellExPath)
+        private static void UpdateShellHandle(ShellItem item, ShellVerbOrder order)
+        {
+            var chinese = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+            var reason = order.IsDisabled(item.KeyName)
+                ? (chinese ? "启用此菜单项后才可参与排序" : "Enable this menu entry to include it in sorting")
+                : (chinese ? "此项的位置受限，或同一菜单分组内没有可交换的项目" :
+                    "This entry has a fixed position or no compatible item in the same menu group");
+            item.SetReorderAvailability(order.CanStart(item.KeyName), reason);
+        }
+
+        private void ApplyShellOrder(string shellPath, ShellVerbOrder order)
+        {
+            shellOrders[shellPath] = order;
+            var rows = Controls.Select(control => control.Item).OfType<ShellItem>()
+                .Where(item => string.Equals(RegistryEx.GetParentPath(item.RegPath), shellPath, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(item => item.KeyName, StringComparer.OrdinalIgnoreCase);
+            if (rows.Count == 0) return;
+            var index = rows.Values.Min(GetItemIndex);
+            foreach (var name in order.Order)
+            {
+                if (!rows.TryGetValue(name, out var row)) continue;
+                if (GetItemIndex(row) != index) SetItemIndex(row, index);
+                UpdateShellHandle(row, order);
+                index++;
+            }
+        }
+
+        internal void RefreshSortingAfterToggle(ShellItem item)
+        {
+            if (ReadOnlyLoad) return;
+            var shellPath = RegistryEx.GetParentPath(item.RegPath);
+            if (!shellOrders.ContainsKey(shellPath)) return;
+            using var shell = RegistryEx.GetRegistryKeyWithoutTakingOwnership(shellPath);
+            if (shell != null) ApplyShellOrder(shellPath, new ShellVerbOrder(shell));
+        }
+
+        private void MoveShellItem(string shellPath, ShellItem source, ShellItem target)
+        {
+            try
+            {
+                using var shell = RegistryEx.GetRegistryKeyWithoutTakingOwnership(shellPath);
+                if (shell == null) return;
+                var freshOrder = new ShellVerbOrder(shell);
+                if (!freshOrder.Order.SequenceEqual(shellOrders[shellPath].Order, StringComparer.OrdinalIgnoreCase))
+                {
+                    RefreshShellItems();
+                    return;
+                }
+                if (!freshOrder.TryMove(source.KeyName, target.KeyName, out var value, out var setPosition))
+                {
+                    ApplyShellOrder(shellPath, freshOrder);
+                    return;
+                }
+                ShellVerbOrder.Save(shellPath, source.KeyName, value, setPosition);
+                ApplyShellOrder(shellPath, new ShellVerbOrder(shell));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                AppMessageBox.Show(ex.Message, icon: MessageBoxImage.Error);
+            }
+        }
+
+        private void RefreshShellItems()
+        {
+            ClearItems();
+            LoadItems();
+        }
+
+        private void LoadShellExItems(string shellExPath, bool takeOwnership = true)
         {
             var names = new List<string>();
             using var shellExKey = RegistryEx.GetRegistryKey(shellExPath);
             if (shellExKey == null) return;
             var isDragDrop = Scene == Scenes.DragDrop;
-            RegTrustedInstaller.TakeRegTreeOwnerShip(shellExKey.Name);
+            if (takeOwnership && !ReadOnlyLoad) RegTrustedInstaller.TakeRegTreeOwnerShip(shellExKey.Name);
             var dic = ShellExItem.GetPathAndGuids(shellExPath, isDragDrop);
             FoldGroupItem groupItem = null;
             if (isDragDrop)
@@ -349,6 +469,7 @@ namespace ContextMenuManager.Controls
                 if (!names.Contains(keyName))
                 {
                     var item = new ShellExItem(this, dic[path], path);
+                    AddShellExtensionReorderHandle(item);
                     if (groupItem != null)
                     {
                         item.FoldGroupItem = groupItem;
@@ -359,6 +480,14 @@ namespace ContextMenuManager.Controls
                 }
             }
             groupItem?.SetVisibleWithSubItemCount();
+        }
+
+        private void AddShellExtensionReorderHandle(ShellExItem item)
+        {
+            if (ReadOnlyLoad) return;
+            var chinese = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+            item.AddUnavailableReorderHandle(chinese ? "此菜单项顺序由 Windows 或外壳扩展管理" :
+                "Windows or the shell extension controls this entry's position");
         }
 
         private FoldGroupItem GetDragDropGroupItem(string shellExPath)
@@ -391,6 +520,7 @@ namespace ContextMenuManager.Controls
         private void LoadStoreItems()
         {
             using var shellKey = RegistryEx.GetRegistryKey(ShellItem.CommandStorePath);
+            if (shellKey == null) return;
             foreach (var itemName in shellKey.GetSubKeyNames())
             {
                 if (AppConfig.HideSysStoreItems && itemName.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase)) continue;
@@ -420,6 +550,7 @@ namespace ContextMenuManager.Controls
                                 if (GuidInfo.GetFilePath(guid) == null) continue;
                                 var uwpName = GuidInfo.GetUwpName(guid);
                                 var uwpItem = new UwpModeItem(this, uwpName, guid);
+                                uwpItem.AddUnavailableReorderHandle();
                                 AddItem(uwpItem);
                             }
                         }
@@ -444,6 +575,7 @@ namespace ContextMenuManager.Controls
                 AddItem(new JumpItem(this, Scenes.File));
                 AddItem(new JumpItem(this, Scenes.AllObjects));
                 if (extension == ".exe") AddItem(new JumpItem(this, Scenes.ExeFile));
+                else if (extension == ".dll") AddItem(new JumpItem(this, Scenes.DllFile));
                 else AddItem(new JumpItem(this, Scenes.CustomExtension));
                 if (GetOpenMode(extension) == null) AddItem(new JumpItem(this, Scenes.UnknownType));
                 if (perceivedType != null) AddItem(new JumpItem(this, Scenes.PerceivedType));
@@ -742,6 +874,10 @@ namespace ContextMenuManager.Controls
                             txts = [AppString.ToolBar.Type, AppString.SideBar.ExeFile];
                             using (var icon = ResourceIcon.GetExtensionIcon(TargetPath)) image = icon.ToBitmap();
                             break;
+                        case Scenes.DllFile:
+                            txts = [AppString.ToolBar.Type, AppString.SideBar.DllFile ?? "DLL Files"];
+                            image = AppImage.File;
+                            break;
                         case Scenes.UnknownType:
                             txts = [AppString.ToolBar.Type, AppString.SideBar.UnknownType];
                             image = AppImage.NotFound;
@@ -803,7 +939,7 @@ namespace ContextMenuManager.Controls
             else
             {
                 using var key = RegistryEx.GetRegistryKey(ShellItem.CommandStorePath);
-                var subKeyNames = key.GetSubKeyNames().ToList();
+                var subKeyNames = (key?.GetSubKeyNames() ?? []).ToList();
                 if (AppConfig.HideSysStoreItems) subKeyNames.RemoveAll(name => name.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase));
                 if (subKeyNames.Count == 0) btnAddExisting.Visibility = Visibility.Collapsed;
             }
@@ -846,8 +982,8 @@ namespace ContextMenuManager.Controls
                     var dstPath = ObjectPath.GetNewPathWithIndex($@"{shellPath}\{keyName}", ObjectPath.PathType.Registry);
 
                     RegistryEx.CopyTo(srcPath, dstPath);
-                    AddItem(new ShellItem(this, dstPath, false));
                 }
+                RefreshShellItems();
             };
 
             btnEnhanceMenu.Click += (sender, e) =>
@@ -877,13 +1013,16 @@ namespace ContextMenuManager.Controls
                 ShellPath = shellPath
             };
             if (!dlg.ShowDialog()) return;
+            if (Scene != Scenes.PublicReferences)
+            {
+                RefreshShellItems();
+                return;
+            }
             for (var i = 0; i < Controls.Count; i++)
             {
                 if (Controls[i].Item is NewItem)
                 {
-                    ShellItem item;
-                    if (Scene != Scenes.PublicReferences) item = new ShellItem(this, dlg.NewItemRegPath, false);
-                    else item = new StoreShellItem(this, dlg.NewItemRegPath, true, false, false);
+                    var item = new StoreShellItem(this, dlg.NewItemRegPath, true, false, false);
                     InsertItem(item, i + 1);
                     break;
                 }
@@ -930,6 +1069,7 @@ namespace ContextMenuManager.Controls
                     var regPath = $@"{shellExPath}\{part}\{guid:B}";
                     Registry.SetValue(regPath, "", guid.ToString("B"));
                     var item = new ShellExItem(this, guid, regPath);
+                    AddShellExtensionReorderHandle(item);
                     for (var i = 0; i < Controls.Count; i++)
                     {
                         if (isDragDrop)
