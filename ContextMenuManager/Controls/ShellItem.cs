@@ -64,6 +64,7 @@ namespace ContextMenuManager.Controls
         public string KeyName => RegistryEx.GetKeyName(RegPath);
         protected virtual bool IsSubItem => false;
         private bool IsOpenItem => KeyName.Equals("open", StringComparison.CurrentCultureIgnoreCase);
+        internal bool CanDelete => !(IsOpenItem && AppConfig.ProtectOpenItem);
         public string ItemFilePath => GuidInfo.GetFilePath(Guid) ?? ObjectPath.ExtractFilePath(ItemCommand);
         private bool HasIcon => !string.IsNullOrWhiteSpace(IconLocation) || HasLUAShield;
 
@@ -509,7 +510,7 @@ namespace ContextMenuManager.Controls
         private void RefreshMenuItem()
         {
             TsiOnlyWithShift.Visible = !IsSubItem;
-            TsiDeleteMe.Enabled = !(IsOpenItem && AppConfig.ProtectOpenItem);
+            TsiDeleteMe.Enabled = CanDelete;
             TsiNoWorkDir.Checked = NoWorkingDirectory;
             TsiShowAsDisabled.Visible = WinOsVersion.Current >= WinOsVersion.Win10_1703;
             TsiShowAsDisabled.Checked = ShowAsDisabledIfHidden;

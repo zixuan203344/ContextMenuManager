@@ -38,6 +38,7 @@ namespace ContextMenuManager.Controls
         public static readonly string[] DdhParts = { "DragDropHandlers", "-DragDropHandlers" };
         public static readonly string[] CmhParts = { "ContextMenuHandlers", "-ContextMenuHandlers" };
         public static readonly Guid LnkOpenGuid = new("00021401-0000-0000-c000-000000000046");
+        internal bool CanDelete => !(Guid.Equals(LnkOpenGuid) && AppConfig.ProtectOpenItem);
 
         public new ShellList List;
 
@@ -152,7 +153,7 @@ namespace ContextMenuManager.Controls
                 TsiDetails.Items.Add(item);
             }
 
-            ContextMenu.Opened += (sender, e) => TsiDeleteMe.IsEnabled = !(Guid.Equals(LnkOpenGuid) && AppConfig.ProtectOpenItem);
+            ContextMenu.Opened += (sender, e) => TsiDeleteMe.IsEnabled = CanDelete;
             ChkVisible.PreCheckChanging += TryProtectOpenItem;
         }
 

@@ -103,6 +103,18 @@
                         <ui:ToggleSwitch x:Name="MenuSelectionToggle" DockPanel.Dock="Right" MinWidth="0"
                                          OnContent="{x:Null}" OffContent="{x:Null}" IsEnabled="False"
                                          Toggled="MenuSelectionToggle_Toggled"/>
+                        <Button x:Name="MenuSelectionDelete" DockPanel.Dock="Right" Margin="0,0,8,0"
+                                Padding="10,2" VerticalAlignment="Center" IsEnabled="False" Visibility="Collapsed"
+                                Click="MenuSelectionDelete_Click"/>
+                        <StackPanel x:Name="SearchSelectionActions" DockPanel.Dock="Right" Orientation="Horizontal"
+                                    VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed">
+                            <Button x:Name="SearchSelectAll" Padding="8,2" Margin="0,0,4,0"
+                                    Click="SearchSelectAll_Click"/>
+                            <Button x:Name="SearchSelectNone" Padding="8,2" Margin="0,0,4,0"
+                                    Click="SearchSelectNone_Click"/>
+                            <Button x:Name="SearchInvertSelection" Padding="8,2"
+                                    Click="SearchInvertSelection_Click"/>
+                        </StackPanel>
                         <TextBlock x:Name="MenuSelectionText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
                 </Border>

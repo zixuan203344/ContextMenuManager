@@ -30,6 +30,11 @@ namespace ContextMenuManager
             var label = IsChinese ? "批量启用或禁用所选项目" : "Enable or disable selected items";
             MenuSelectionToggle.ToolTip = label;
             System.Windows.Automation.AutomationProperties.SetName(MenuSelectionToggle, label);
+            MenuSelectionDelete.Content = AppString.Menu.Delete ?? (IsChinese ? "删除" : "Delete");
+            MenuSelectionDelete.ToolTip = IsChinese ? "永久删除选中的菜单项" : "Permanently delete selected menu entries";
+            SearchSelectAll.Content = IsChinese ? "全选" : "Select all";
+            SearchSelectNone.Content = IsChinese ? "全不选" : "Deselect all";
+            SearchInvertSelection.Content = IsChinese ? "反选" : "Invert";
             MenuContentArea.AddHandler(ToggleSwitch.ToggledEvent, new RoutedEventHandler(MenuRowToggle_Toggled));
         }
 
@@ -167,12 +172,106 @@ namespace ContextMenuManager
         private IChkVisibleItem[] SelectedToggleItems() => selectedMenuRows.Select(row => row.Item)
             .OfType<IChkVisibleItem>().Where(item => item.ChkVisible is { IsEnabled: true, Visibility: Visibility.Visible }).ToArray();
 
+        private bool InInteractiveSearch => SearchIsActive && InteractiveSearchResults.Visibility == Visibility.Visible;
+
+        private void SearchSelectAll_Click(object sender, RoutedEventArgs e) => ApplySearchSelection(_ => true);
+
+        private void SearchSelectNone_Click(object sender, RoutedEventArgs e) => ApplySearchSelection(_ => false);
+
+        private void SearchInvertSelection_Click(object sender, RoutedEventArgs e) => ApplySearchSelection(selected => !selected);
+
+        private void ApplySearchSelection(Func<bool, bool> select)
+        {
+            if (applyingMenuSelection || !InInteractiveSearch) return;
+            foreach (var row in MenuRowsInDisplayOrder())
+                SetMenuRowSelected(row, select(selectedMenuRows.Contains(row)));
+
+            selectionAnchor = null;
+            RefreshMenuSelection();
+        }
+
+        private static bool CanDeleteMenuRow(MyUserControl row) =>
+            row.Item is ITsiDeleteItem { TsiDeleteMe: { IsEnabled: true } } &&
+            row.Item is not (ShellItem { CanDelete: false } or ShellExItem { CanDelete: false });
+
+        private void MenuSelectionDelete_Click(object sender, RoutedEventArgs e)
+        {
+            if (applyingMenuSelection || !InInteractiveSearch) return;
+            var rows = MenuRowsInDisplayOrder().Where(selectedMenuRows.Contains).ToArray();
+            var deletable = rows.Where(CanDeleteMenuRow).ToArray();
+            if (deletable.Length == 0) return;
+
+            // The same registration can appear in more than one search section.
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var targets = deletable.Select(row => row.Item).Where(item =>
+            {
+                var path = item switch
+                {
+                    ITsiRegDeleteItem reg => reg.RegPath,
+                    SendToItem sendTo => sendTo.FilePath,
+                    WinXItem winX => winX.FilePath,
+                    _ => null
+                };
+                return string.IsNullOrEmpty(path) || seenPaths.Add(path);
+            }).ToArray();
+
+            var message = IsChinese
+                ? $"确定永久删除选中的 {targets.Length} 个菜单项？\n此操作不会创建备份，删除后无法恢复。"
+                : $"Permanently delete {targets.Length} selected menu entries?\nNo backup will be created. This action cannot be undone.";
+            var skipped = rows.Length - deletable.Length;
+            if (skipped > 0)
+                message += IsChinese ? $"\n另有 {skipped} 个选中项无法删除。" : $"\n{skipped} other selected entries cannot be deleted.";
+
+            var title = IsChinese ? "确认永久删除" : "Confirm permanent deletion";
+            if (System.Windows.MessageBox.Show(this, message, title, MessageBoxButton.OKCancel,
+                MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+
+            var failed = 0;
+            applyingMenuSelection = true;
+            try
+            {
+                foreach (var item in targets)
+                {
+                    try
+                    {
+                        var regPath = (item as ITsiRegDeleteItem)?.RegPath;
+                        ((ITsiDeleteItem)item).DeleteMe();
+                        if (regPath != null && RegistryEx.KeyExists(regPath))
+                        {
+                            failed++;
+                            continue;
+                        }
+                        item.List.RemoveItem(item);
+                        item.Dispose();
+                    }
+                    catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException
+                        or COMException or ArgumentException or InvalidOperationException)
+                    {
+                        failed++;
+                    }
+                }
+            }
+            finally
+            {
+                applyingMenuSelection = false;
+                ResetTabSearch(restart: false);
+                if (SearchIsActive) QueueTabSearch(selectSearchEntry: false);
+            }
+
+            if (failed > 0)
+                AppMessageBox.Show(IsChinese ? $"有 {failed} 个菜单项未能删除。" : $"{failed} menu entries could not be deleted.",
+                    icon: MessageBoxImage.Warning);
+        }
+
         private void RefreshMenuSelection()
         {
             if (applyingMenuSelection) return;
-            if (selectedMenuRows.Count > 0)
+            var inSearch = InInteractiveSearch;
+            var visibleRowCount = 0;
+            if (inSearch || selectedMenuRows.Count > 0)
             {
                 var visibleRows = MenuRowsInDisplayOrder().ToHashSet();
+                visibleRowCount = visibleRows.Count;
                 foreach (var row in selectedMenuRows.Where(row => !visibleRows.Contains(row)).ToArray())
                     SetMenuRowSelected(row, false);
             }
@@ -188,6 +287,12 @@ namespace ContextMenuManager
             updatingMenuSelection = true;
             try
             {
+                var searchActionsVisibility = inSearch ? Visibility.Visible : Visibility.Collapsed;
+                SearchSelectionActions.Visibility = MenuSelectionDelete.Visibility = searchActionsVisibility;
+                SearchSelectAll.IsEnabled = visibleRowCount > count;
+                SearchSelectNone.IsEnabled = count > 0;
+                SearchInvertSelection.IsEnabled = visibleRowCount > 0;
+                MenuSelectionDelete.IsEnabled = inSearch && selectedMenuRows.Any(CanDeleteMenuRow);
                 MenuSelectionToggle.IsEnabled = toggles.Length > 0;
                 MenuSelectionToggle.IsOn = toggles.Length > 0 && enabled == toggles.Length;
             }

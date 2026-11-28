@@ -164,11 +164,11 @@ namespace ContextMenuManager
             if (restart && SearchIsActive) QueueTabSearch();
         }
 
-        private void QueueTabSearch()
+        private void QueueTabSearch(bool selectSearchEntry = true)
         {
             ClearMenuSelection();
             ClearCategoryFilter();
-            if (HasSearchEntry && SelectedCategoryIndex >= 0)
+            if (selectSearchEntry && HasSearchEntry && SelectedCategoryIndex >= 0)
             {
                 updatingSidebar = true;
                 try
@@ -343,12 +343,15 @@ namespace ContextMenuManager
                 InteractiveSearchGroups.Children.Add(section);
             }
             ShowSearchStatus(results.Count, tabSearch.TotalItemCount);
-            if (selectedItem?.Control is { } selectedRow)
+            if (selectedItem?.Control is { } selectedRow && SelectMenuRow(selectedRow, ModifierKeys.None))
             {
-                SelectMenuRow(selectedRow, ModifierKeys.None);
                 Dispatcher.InvokeAsync(() => selectedRow.BringIntoView(), DispatcherPriority.Loaded);
             }
-            else InteractiveSearchResults.ScrollToTop();
+            else
+            {
+                RefreshMenuSelection();
+                InteractiveSearchResults.ScrollToTop();
+            }
         }
 
         private void NavigateInteractiveResult(SearchLocation location, MyListItem item = null)
