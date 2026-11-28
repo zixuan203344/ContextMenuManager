@@ -9,6 +9,7 @@
 
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
+\#提示词.txt
 
 # Build results
 [Dd]ebug/
@@ -253,6 +254,7 @@ paket-files/
 # JetBrains Rider
 .idea/
 *.sln.iml
+
 
 # CodeRush
 .cr/
